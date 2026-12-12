@@ -1,0 +1,47 @@
+{
+  "name": "kodex-mcp",
+  "version": "1.0.0",
+  "private": false,
+  "license": "MIT",
+  "description": "Self-hosted unified MCP server: GitHub + Vercel previews + a safe database sandbox, on one endpoint.",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "mcp:inspect": "npx @modelcontextprotocol/inspector"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@octokit/core": "^7.0.8",
+    "@octokit/plugin-rest-endpoint-methods": "^18.0.0",
+    "@octokit/plugin-retry": "^8.1.1",
+    "@octokit/plugin-throttling": "^11.0.5",
+    "@opentelemetry/api": "~1.9.0",
+    "@vercel/otel": "^2.3.0",
+    "mcp-handler": "^2.5.0",
+    "next": "^16.5.1",
+    "postgres": "^4.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

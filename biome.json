@@ -1,0 +1,16 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": { "includes": ["**", "!**/.next", "!**/node_modules", "!**/plan"] },
+  "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": true,
+      "suspicious": { "noExplicitAny": "warn", "noControlCharactersInRegex": "off" },
+      "style": { "noNonNullAssertion": "off" },
+      "complexity": { "noExcessiveCognitiveComplexity": "off" }
+    }
+  },
+  "assist": { "actions": { "source": { "organizeImports": "off" } } }
+}
