@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest a tool or improvement for Kodex MCP
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Kodex to do?
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety notes
+      description: Kodex guards writes server-side. Note any risk this feature adds and how it should be guarded.

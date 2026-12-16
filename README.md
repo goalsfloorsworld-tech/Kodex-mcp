@@ -1,8 +1,17 @@
 <h1 align="center">Kodex MCP</h1>
 
 <p align="center">
-  One self-hosted multi-repo MCP endpoint that closes the loop:<br>
-  <b>list / create repo → read → branch → test SQL → commit → preview deploy → self-heal → ship</b>
+  <b>Your AI chat can finally ship code.</b><br>
+  No Pro subscription. No laptop. No copy-paste.
+</p>
+
+<p align="center">
+  <img alt="Kodex MCP connected to Gemini, Claude, ChatGPT, DeepSeek, Cursor, VS Code and Antigravity" src="assets/social-preview.png" width="100%">
+</p>
+
+<p align="center">
+  Works with <b>Gemini · Claude · ChatGPT · DeepSeek · Cursor · VS Code · Antigravity</b><br>
+  and any other MCP-capable IDE or CLI.
 </p>
 
 <p align="center">
@@ -16,7 +25,13 @@
 
 ## Why
 
-Using an AI assistant to change a real app today means five context switches per iteration:
+Claude can already work on a real project end to end, but that power sits behind a Pro subscription. Many students in India now have Gemini Pro through Jio, yet they still cannot point it at their GitHub project and ask it to ship a change. Kodex MCP closes that gap.
+
+Deploy Kodex on your own Vercel account, connect it once to your AI, and that AI can read your repositories, create a branch, test SQL in a safe sandbox, commit, open a pull request, check the Vercel preview and fix a failed build from its logs.
+
+**You stay in full control.** Your GitHub token lives in your own deployment, protected branches refuse direct commits, secret files are blocked, and merging waits for your approval.
+
+Using an AI assistant to change a real app today also means five context switches per iteration:
 
 | Pain | Today |
 |---|---|
@@ -293,6 +308,12 @@ npm run mcp:inspect    # MCP Inspector against localhost:3000/api/mcp
 
 The [`plan/`](plan/) directory contains the full design documents — architecture, tool specification, the database sandbox design, the Vercel auto-debug loop, the threat model, and the launch plan. They are the best onboarding material in the repo.
 
+## Contribute
+
+**Improve Kodex with Kodex.** Connect your AI to this repository through your own Kodex deployment, build the feature you wish existed, and open a pull request so every user gets it.
+
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: the tool count is a budget, guard rails are not negotiable, and every new guard needs its test.
+
 ## Roadmap
 
 | Version | Theme |
@@ -307,6 +328,6 @@ The [`plan/`](plan/) directory contains the full design documents — architectu
 
 MIT — see [LICENSE](LICENSE).
 
-Not affiliated with Anthropic, Vercel, GitHub, Google, Supabase or Cursor. "MCP" is an open protocol; client names are used nominatively.
+Not affiliated with Google, Anthropic, OpenAI, DeepSeek, Anysphere, Microsoft, Vercel, GitHub or Supabase. "MCP" is an open protocol; client names and logos are used nominatively to show compatibility.
 
 **No warranty.** This tool writes to your repository. Review its pull requests.

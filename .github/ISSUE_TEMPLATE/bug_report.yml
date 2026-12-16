@@ -1,0 +1,29 @@
+name: Bug report
+description: Something in Kodex MCP is not working as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, and what went wrong? Never paste tokens, secrets or .env values.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Kodex version and where it runs
+      placeholder: "v1.1.0, Vercel Hobby / local"
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: MCP client
+      placeholder: "Muse, Cursor, other"

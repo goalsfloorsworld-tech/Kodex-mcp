@@ -3,7 +3,11 @@
   "version": "1.1.0",
   "private": false,
   "license": "MIT",
-  "description": "Self-hosted unified MCP server: GitHub + Vercel previews + a safe database sandbox, on one endpoint.",
+  "description": "Give Gemini, Claude, ChatGPT or any MCP client the power to ship code on your GitHub repos. Self-hosted, 19 tools, full control stays with you.",
+  "homepage": "https://kodex-mcp.vercel.app",
+  "repository": { "type": "git", "url": "https://github.com/md-neyab/Kodex-mcp.git" },
+  "bugs": { "url": "https://github.com/md-neyab/Kodex-mcp/issues" },
+  "keywords": ["mcp", "model-context-protocol", "mcp-server", "gemini", "claude", "chatgpt", "ai-agents", "github", "vercel", "self-hosted", "oauth"],
   "engines": {
     "node": ">=22.0.0"
   },
