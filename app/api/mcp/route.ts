@@ -1,5 +1,6 @@
 import type { AuthInfo } from "@modelcontextprotocol/server";
-import { createMcpHandler, withMcpAuth } from "mcp-handler";
+import { createMcpHandler, metadataCorsOptionsRequestHandler, withMcpAuth } from "mcp-handler";
+import { verifyOAuthAccessToken } from "@/lib/auth/oauth";
 import { constantTimeEqual } from "@/lib/checks/unlock";
 import { env } from "@/lib/config/env";
 import { type RuntimeConfig, resolveRuntimeConfig } from "@/lib/config/runtime";
@@ -16,8 +17,19 @@ function verifyTokenFor(config: RuntimeConfig) {
     const secret = config.mcpAuthSecret;
     if (!config.capabilities.mcpAuthConfigured || !secret) return undefined;
     if (!bearerToken) return undefined;
-    if (!constantTimeEqual(bearerToken, secret)) return undefined;
-    return { token: bearerToken, scopes: ["kodex:all"], clientId: "owner" };
+
+    // 1) Static bearer secret (Claude Code, Cursor, Gemini CLI, VS Code, curl)
+    if (constantTimeEqual(bearerToken, secret)) {
+      return { token: bearerToken, scopes: ["kodex:all"], clientId: "owner" };
+    }
+
+    // 2) Signed OAuth 2.0 access token (Gemini Web, Claude Web, Custom Connectors)
+    const oauth = verifyOAuthAccessToken(secret, bearerToken);
+    if (oauth) {
+      return { token: bearerToken, scopes: oauth.scopes, clientId: oauth.clientId };
+    }
+
+    return undefined;
   };
 }
 
@@ -25,8 +37,6 @@ function verifyTokenFor(config: RuntimeConfig) {
  * 503 BEFORE 401 — the two failures have different owners.
  *   503 = the SERVER is broken. Nothing the caller sends can fix it.
  *   401 = the SERVER is fine; this REQUEST is unauthenticated.
- * Collapsing them into 401 sends the operator debugging their client config
- * while the real fault is a missing environment variable.
  */
 function misconfigured(config: RuntimeConfig): Response | null {
   if (!config.capabilities.mcpAuthConfigured) {
@@ -67,4 +77,5 @@ const guarded = async (req: Request): Promise<Response> => {
   return authed(req);
 };
 
-export { guarded as GET, guarded as POST };
+const corsOptions = metadataCorsOptionsRequestHandler();
+export { guarded as GET, guarded as POST, corsOptions as OPTIONS };

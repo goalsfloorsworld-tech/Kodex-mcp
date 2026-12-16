@@ -1,12 +1,14 @@
 import { cookies, headers } from "next/headers";
 import { refreshDashboard } from "@/app/actions";
 import { CheckRow } from "@/components/CheckRow";
+import { ClaudeIcon, GeminiIcon } from "@/components/BrandIcons";
 import { ConfigTabs, type Snippet } from "@/components/ConfigTabs";
 import { CopyButton } from "@/components/CopyButton";
 import { DashboardTabs } from "@/components/DashboardTabs";
 import { KodexLogo } from "@/components/KodexLogo";
 import { UnlockForm } from "@/components/UnlockForm";
 import { Badge, Card, Code } from "@/components/ui/primitives";
+import { OAUTH_STATIC_CLIENT_ID, deriveOAuthClientSecret } from "@/lib/auth/oauth";
 import { type Check, runAllChecks } from "@/lib/checks";
 import { UI_COOKIE, isDashboardConfigured, isUnlocked } from "@/lib/checks/unlock";
 import { MIN_DASHBOARD_PASSWORD_LEN, resolveRuntimeConfig } from "@/lib/config/runtime";
@@ -29,12 +31,14 @@ function snippets(endpoint: string, secret: string, toolCount: number): Snippet[
     {
       id: "claude-code",
       label: "Claude Code",
+      brand: "claude",
       language: "bash",
       body: `claude mcp add --transport http kodex \\\n  ${endpoint} \\\n  --header "Authorization: Bearer ${secret}"`,
     },
     {
       id: "claude-desktop",
       label: "Claude Desktop",
+      brand: "claude",
       language: "json",
       body: JSON.stringify(
         {
@@ -49,11 +53,12 @@ function snippets(endpoint: string, secret: string, toolCount: number): Snippet[
         2,
       ),
       note:
-        "Add to claude_desktop_config.json (macOS: ~/Library/Application Support/Claude/, Windows: %APPDATA%\\Claude\\). If your build offers a custom connector with a header field, use the Direct URL + Bearer Token above instead of mcp-remote.",
+        "Add to claude_desktop_config.json (macOS: ~/Library/Application Support/Claude/, Windows: %APPDATA%\\Claude\\). If your build offers a custom connector, use OAuth 2.0 on the left.",
     },
     {
       id: "cursor",
       label: "Cursor",
+      brand: "cursor",
       language: "json",
       body: JSON.stringify(
         { mcpServers: { kodex: { url: endpoint, headers: { Authorization: `Bearer ${secret}` } } } },
@@ -65,6 +70,7 @@ function snippets(endpoint: string, secret: string, toolCount: number): Snippet[
     {
       id: "gemini",
       label: "Gemini CLI",
+      brand: "gemini",
       language: "json",
       body: JSON.stringify(
         { mcpServers: { kodex: { httpUrl: endpoint, headers: { Authorization: "Bearer ${KODEX_SECRET}" } } } },
@@ -77,6 +83,7 @@ function snippets(endpoint: string, secret: string, toolCount: number): Snippet[
     {
       id: "vscode",
       label: "VS Code",
+      brand: "vscode",
       language: "json",
       body: JSON.stringify(
         {
@@ -95,6 +102,7 @@ function snippets(endpoint: string, secret: string, toolCount: number): Snippet[
     {
       id: "curl",
       label: "Verify (curl)",
+      brand: "terminal",
       language: "bash",
       body: `curl -s -X POST ${endpoint} \\\n  -H "Authorization: Bearer ${secret}" \\\n  -H "Content-Type: application/json" \\\n  -H "Accept: application/json, text/event-stream" \\\n  --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | head -c 400`,
       note:
@@ -171,6 +179,9 @@ export default async function Page() {
 
   const endpoint = `${origin}/api/mcp`;
   const secretForSnippets = config.mcpAuthSecret ?? SECRET_PLACEHOLDER;
+  const oauthClientSecret = config.mcpAuthSecret
+    ? deriveOAuthClientSecret(config.mcpAuthSecret)
+    : "<SET_MCP_AUTH_SECRET_FIRST>";
   const authHeaderValue = `Bearer ${secretForSnippets}`;
   const isHttps = endpoint.startsWith("https://");
 
@@ -365,7 +376,16 @@ export default async function Page() {
   const connectView = (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
       <div className="space-y-5 lg:col-span-5">
-        <Card title="Direct MCP connection" right="Gemini · Web Apps · Custom Connectors">
+        <Card
+          title="Web Connectors (OAuth 2.0)"
+          right={
+            <span className="inline-flex items-center gap-2">
+              <GeminiIcon size={14} />
+              <ClaudeIcon size={14} />
+              <span>Gemini · Claude Web</span>
+            </span>
+          }
+        >
           <div className="space-y-4 p-4">
             {!config.mcpAuthSecret ? (
               <div className="rounded-md border border-amber-500/30 bg-amber-500/[0.04] px-3 py-2.5 text-xs text-[var(--color-warn)]">
@@ -379,54 +399,83 @@ export default async function Page() {
                 <span className="text-xs font-medium text-[var(--color-fg)]">MCP server URL</span>
                 <CopyButton value={endpoint} label="Copy URL" />
               </div>
-              <div className="overflow-x-auto whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs text-zinc-200">
+              <div className="thin-scroll overflow-x-auto whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs text-zinc-200">
                 {endpoint}
               </div>
               {!isHttps ? (
                 <p className="text-[0.7rem] text-amber-300">
-                  Gemini and web connectors require an <Code>https://</Code> URL. Deploy to Vercel to get your live
-                  HTTPS endpoint.
+                  Gemini Web requires an <Code>https://</Code> URL. Deploy to Vercel to get your live HTTPS endpoint.
                 </p>
               ) : null}
             </div>
 
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[var(--color-fg)]">OAuth Client ID</span>
+                  <CopyButton value={OAUTH_STATIC_CLIENT_ID} label="Copy" />
+                </div>
+                <div className="thin-scroll overflow-x-auto whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs text-zinc-200">
+                  {OAUTH_STATIC_CLIENT_ID}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[var(--color-fg)]">OAuth Client Secret</span>
+                  <CopyButton value={oauthClientSecret} label="Copy" />
+                </div>
+                <div className="thin-scroll overflow-x-auto whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs text-zinc-200">
+                  {oauthClientSecret}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2 p-4 text-xs text-[var(--color-muted)]">
+            <div className="flex items-center gap-2 font-medium text-[var(--color-fg)]">
+              <GeminiIcon size={14} />
+              <span>How to connect in Gemini Web</span>
+            </div>
+            <ol className="list-inside list-decimal space-y-1.5 leading-relaxed">
+              <li>
+                Paste <strong className="text-[var(--color-fg)]">MCP server URL</strong> above.
+              </li>
+              <li>
+                Click <strong className="text-[var(--color-fg)]">Additional settings → Show more</strong>, paste{" "}
+                <strong className="text-[var(--color-fg)]">Client ID</strong> and{" "}
+                <strong className="text-[var(--color-fg)]">Client secret</strong> (or leave blank for auto-register),
+                then click <strong className="text-[var(--color-fg)]">Next</strong>.
+              </li>
+              <li>
+                In the popup, approve access with your <Code>DASHBOARD_PASSWORD</Code> — Gemini handles tokens
+                automatically with no Supabase or Google login needed.
+              </li>
+            </ol>
+          </div>
+        </Card>
+
+        <Card title="Direct Bearer Auth" right="Static header · Custom API clients">
+          <div className="space-y-4 p-4">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--color-fg)]">Bearer token</span>
                 <CopyButton value={secretForSnippets} label="Copy token" />
               </div>
-              <div className="overflow-x-auto whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs text-zinc-200">
+              <div className="thin-scroll overflow-x-auto whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs text-zinc-200">
                 {secretForSnippets}
               </div>
             </div>
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[var(--color-fg)]">Authorization header value</span>
-                <CopyButton value={authHeaderValue} label="Copy header" />
+                <span className="text-xs font-medium text-[var(--color-fg)]">Authorization header</span>
+                <CopyButton value={`Authorization: ${authHeaderValue}`} label="Copy header" />
               </div>
-              <div className="overflow-x-auto whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs text-zinc-200">
+              <div className="thin-scroll overflow-x-auto whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs text-zinc-200">
                 Authorization: {authHeaderValue}
               </div>
             </div>
-          </div>
-
-          <div className="space-y-2 p-4 text-xs text-[var(--color-muted)]">
-            <div className="font-medium text-[var(--color-fg)]">How to connect in Gemini (Custom Connected App)</div>
-            <ol className="list-inside list-decimal space-y-1.5 leading-relaxed">
-              <li>
-                Paste the <strong className="text-[var(--color-fg)]">MCP server URL</strong> above into{" "}
-                <strong className="text-[var(--color-fg)]">MCP server URL</strong>.
-              </li>
-              <li>
-                Click <strong className="text-[var(--color-fg)]">Additional settings → Show more</strong>.
-              </li>
-              <li>
-                Choose <strong className="text-[var(--color-fg)]">Bearer token</strong> (or Custom Header{" "}
-                <Code>Authorization</Code>) and paste the pre-filled token/value above, then click{" "}
-                <strong className="text-[var(--color-fg)]">Next</strong>.
-              </li>
-            </ol>
           </div>
         </Card>
       </div>

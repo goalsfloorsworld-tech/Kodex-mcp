@@ -16,6 +16,7 @@ const TOKEN_SHAPED: readonly RegExp[] = [
   /eyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{10,}/g,
   /\b(?:postgres(?:ql)?|mongodb(?:\+srv)?|mysql|redis|rediss|amqp):\/\/[^\s:@/]+:[^\s@]+@/gi,
   /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/g,
+  /\bkodex_(?:cs|dcs|oauth_v1|rt_v1|code_v1)[._][A-Za-z0-9._-]+/g,
 ];
 
 /** Redact a single string: configured secret VALUES first, then token shapes. */

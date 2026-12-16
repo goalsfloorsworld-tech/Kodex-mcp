@@ -192,6 +192,8 @@ describe("output redaction", () => {
       "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiIsImlhdCI6MX0.abcdefghijklmnop",
       "postgres://u:supersecretpassword@h:5432/db",
       "xoxb-123456789012-abcdefghijkl",
+      "kodex_cs_0123456789abcdef0123456789abcdef",
+      "kodex_oauth_v1.eyJ2IjoxfQ.abcdef123456",
     ];
     for (const s of samples) {
       expect(redactString(`log line ${s} end`), s).toContain("[REDACTED]");
