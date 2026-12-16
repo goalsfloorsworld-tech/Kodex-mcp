@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import { validateCommitFiles } from "@/lib/github/commit";
 import { ToolError } from "@/lib/mcp/errors";
 import { LEDGER_BRANCH } from "@/lib/config/constants";
-import { __LEDGER_BRANCH } from "@/lib/github/branch";
+import { __LEDGER_BRANCH, ensureLedgerBranch } from "@/lib/github/branch";
+import type { GH } from "@/lib/github/client";
 
 describe("commit validation", () => {
   it("rejects an upsert with no content", () => {
@@ -114,5 +115,38 @@ describe("ledger commits carry [skip ci]", () => {
 
     const branch = await readFile("lib/github/branch.ts", "utf8");
     expect(branch).toContain("initialise sandbox ledger branch ${SKIP_CI}");
+  });
+
+  it("ensureLedgerBranch creates a non-empty root tree with parents: [] and [skip ci]", async () => {
+    const createTree = vi.fn().mockResolvedValue({ data: { sha: "tree_root_sha" } });
+    const createCommit = vi.fn().mockResolvedValue({ data: { sha: "commit_root_sha" } });
+    const createRef = vi.fn().mockResolvedValue({});
+    const gh = {
+      rest: {
+        git: {
+          getRef: vi.fn().mockRejectedValue(Object.assign(new Error("Not Found"), { status: 404 })),
+          createTree,
+          createCommit,
+          createRef,
+        },
+      },
+    } as unknown as GH;
+
+    await ensureLedgerBranch(gh, { owner: "acme", repo: "app", fullName: "acme/app" });
+
+    expect(createTree).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tree: expect.arrayContaining([expect.objectContaining({ path: ".kodex/README.md" })]),
+      }),
+    );
+    expect(createCommit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        parents: [],
+        message: expect.stringContaining("[skip ci]"),
+      }),
+    );
+    expect(createRef).toHaveBeenCalledWith(
+      expect.objectContaining({ ref: `refs/heads/${LEDGER_BRANCH}` }),
+    );
   });
 });

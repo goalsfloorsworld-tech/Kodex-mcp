@@ -342,10 +342,10 @@ export async function runAllChecks(opts: { deep?: boolean } = {}): Promise<Check
 
   /* ── 5. Security posture ──────────────────────────────────────────────── */
   checks.push({
-    id: "merge_policy", section: "security", label: "Autonomous merge",
+    id: "merge_policy", section: "security", label: "PR merge gate",
     level: env.ALLOW_MERGE ? "warn" : "ok",
-    detail: env.ALLOW_MERGE ? "ENABLED (ALLOW_MERGE=true)" : "disabled — the human merges",
-    fix: env.ALLOW_MERGE ? "The AI can merge its own pull requests. Set ALLOW_MERGE=false unless you want that." : undefined,
+    detail: env.ALLOW_MERGE ? "1-click /merge approval enabled (ALLOW_MERGE=true)" : "disabled — merge directly on GitHub",
+    fix: env.ALLOW_MERGE ? "merge_pr verifies CI & preview gates and issues a 10m /merge link requiring DASHBOARD_PASSWORD. Set ALLOW_MERGE=false to hide merge_pr." : undefined,
   });
   checks.push({
     id: "secret_blocking", section: "security", label: "Secret path blocking", level: "ok",

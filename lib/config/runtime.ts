@@ -10,6 +10,7 @@ export type IntegrationCapabilities = {
   vercelConnected: boolean;
   stagingDbConfigured: boolean;
   dbToolsAvailable: boolean;
+  allowMerge: boolean;
 };
 
 /**
@@ -49,6 +50,7 @@ export function resolveRuntimeConfig(): RuntimeConfig {
   const vercelConnected = Boolean(vercelToken);
   const stagingDbConfigured = Boolean(stagingDbUrl);
   const dbToolsAvailable = githubConnected || stagingDbConfigured;
+  const allowMerge = env.ALLOW_MERGE;
 
   return {
     mcpAuthSecret,
@@ -67,6 +69,7 @@ export function resolveRuntimeConfig(): RuntimeConfig {
       vercelConnected,
       stagingDbConfigured,
       dbToolsAvailable,
+      allowMerge,
     },
   };
 }
@@ -81,10 +84,17 @@ export const TOOL_GROUPS = {
     "create_branch",
     "commit_multiple_files",
     "create_or_merge_pr",
+    "read_ai_handoffs",
+    "get_ci_checks",
+  ],
+  merge: [
+    "merge_pr",
   ],
   vercel: [
     "get_preview_deployment",
     "get_build_logs",
+    "inspect_preview_url",
+    "get_runtime_logs",
   ],
   db: [
     "inspect_db_schema",
@@ -100,6 +110,7 @@ export const TOOL_GROUPS = {
 export function getActiveToolNames(config: RuntimeConfig): string[] {
   const names: string[] = [];
   if (config.capabilities.githubConnected) names.push(...TOOL_GROUPS.github);
+  if (config.capabilities.githubConnected && config.capabilities.allowMerge) names.push(...TOOL_GROUPS.merge);
   if (config.capabilities.vercelConnected) names.push(...TOOL_GROUPS.vercel);
   if (config.capabilities.dbToolsAvailable) names.push(...TOOL_GROUPS.db);
   names.push(...TOOL_GROUPS.status);

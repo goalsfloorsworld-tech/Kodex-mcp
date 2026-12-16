@@ -48,15 +48,31 @@ function misconfigured(config: RuntimeConfig): Response | null {
   return null;
 }
 
+function requestOriginFromReq(req: Request): string {
+  const forwardedHost = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+  const forwardedProto = req.headers.get("x-forwarded-proto");
+  if (forwardedHost) {
+    const proto = forwardedProto ?? (forwardedHost.startsWith("localhost") ? "http" : "https");
+    return `${proto}://${forwardedHost}`;
+  }
+  try {
+    return new URL(req.url).origin;
+  } catch {
+    return "";
+  }
+}
+
 const guarded = async (req: Request): Promise<Response> => {
   const config = resolveRuntimeConfig();
   const bad = misconfigured(config);
   if (bad) return bad;
 
+  const requestOrigin = requestOriginFromReq(req);
+
   // Build per request so tools/list and instructions reflect the active integrations.
   const handler = createMcpHandler(
     (server) => {
-      registerTools(server, config);
+      registerTools(server, config, { requestOrigin });
     },
     {
       serverInfo: { name: "kodex-mcp", version: "1.0.0" },

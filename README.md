@@ -7,8 +7,8 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
-  <img alt="14 tools" src="https://img.shields.io/badge/tools-14-brightgreen.svg">
-  <img alt="<3.5k tokens" src="https://img.shields.io/badge/schema-%3C3.5k%20tokens-brightgreen.svg">
+  <img alt="Up to 19 tools" src="https://img.shields.io/badge/tools-up%20to%2019-brightgreen.svg">
+  <img alt="<4.5k tokens" src="https://img.shields.io/badge/schema-%3C4.5k%20tokens-brightgreen.svg">
   <img alt="Vercel Hobby" src="https://img.shields.io/badge/runs%20on-Vercel%20Hobby%20(free)-black.svg">
 </p>
 
@@ -28,13 +28,14 @@ Using an AI assistant to change a real app today means five context switches per
 
 The riskiest step — the database migration — has no safety net at all.
 
-**Kodex collapses that into one multi-repo endpoint and up to 14 tools (<3.5k tokens of schema).** The AI discovers or creates repos, drives the whole loop, and hands you a live preview URL and a single `migration.sql` at the end.
+**Kodex collapses that into one multi-repo endpoint and up to 19 tools (<4.5k tokens of schema).** The AI discovers or creates repos, drives the whole loop, verifies previews/CI/runtime logs, and hands you a live preview URL, a 1-click `/merge` approval link (when enabled), and a single `migration.sql` at the end.
 
 ## What you get
 
-- **One commit, not ten.** `commit_multiple_files` writes every changed file in a single atomic Git commit via the Git Data API — so the repo is never half-applied and Vercel builds once, not N times.
-- **A preview URL before anything touches `main`.** The AI pushes to its own branch, watches the Vercel build, and hands you a live URL.
-- **Self-healing builds.** On failure it pulls the *actionable* part of the build log — a structured `{file, line, message}` — fixes the code, and re-commits. It also knows which failures it must **not** retry (a missing env var is yours to fix, not its).
+- **One commit, not ten — with surgical patches.** `commit_multiple_files` writes every changed file in a single atomic Git commit via the Git Data API (`upsert`, `patch` search/replace hunks, or `delete`) — so large files aren't truncated and Vercel builds once, not N times.
+- **A preview URL before anything touches `main`.** The AI pushes to its own branch, watches the Vercel build, probes live routes (`inspect_preview_url`), checks GitHub Actions (`get_ci_checks`), and hands you a verified URL.
+- **Self-healing builds & runtime logs.** On build failure it pulls the *actionable* part of the build log (`{file, line, message}`); on 500s it streams recent serverless/edge errors (`get_runtime_logs`). It also knows which failures it must **not** retry (a missing env var is yours to fix, not its).
+- **Safe 1-click merge gate.** `create_or_merge_pr` is strictly non-destructive (`create`/`update`/`get`). Even when `ALLOW_MERGE=true` exposes `merge_pr` (`destructiveHint: true`), the server runs CI + Vercel readiness gates and issues a 10-minute HMAC challenge link to `/merge` behind `DASHBOARD_PASSWORD` — preventing silent AI merges even if "Always Allow" is enabled in your client.
 - **SQL proven before production.** DDL runs against an embedded Postgres (PGlite) seeded from your own schema, then compiles into one clean, idempotent `migration.sql` that you run yourself.
 - **Guard rails that are structural, not advisory.** Protected branches, `.env` blocking and output redaction are enforced in the server, so prompt injection inside a repo file cannot talk the model out of them.
 - **Multi-AI by design.** Claude, Gemini and Cursor each get their own branch namespace and workspace, and can hand work to each other.
@@ -50,7 +51,8 @@ The riskiest step — the database migration — has no safety net at all.
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║  YOUR VERCEL DEPLOYMENT                                                   ║
 ║  /                 Locked status dashboard (DASHBOARD_PASSWORD)          ║
-║  /api/mcp          Dynamic tools/list (up to 14) · guards · redaction     ║
+║  /merge            1-click PR merge gate (DASHBOARD_PASSWORD + HMAC)      ║
+║  /api/mcp          Dynamic tools/list (up to 19) · guards · redaction     ║
 ║         ┌──────────────┬──────────────┬──────────────┐                    ║
 ║         ↓              ↓              ↓              ↓                    ║
 ║   lib/github     lib/vercel       lib/db        lib/guards                ║
@@ -66,8 +68,9 @@ The riskiest step — the database migration — has no safety net at all.
 The loop, in a few tool calls:
 
 ```
-list_repos → scan_repo_structure → read_files_batch → create_branch → commit_multiple_files
-   → get_preview_deployment ──┬── READY → hand the URL to you → create_or_merge_pr
+list_repos → scan_repo_structure → read_files_batch → create_branch → commit_multiple_files (upsert/patch)
+   → get_preview_deployment ──┬── READY → inspect_preview_url / get_ci_checks → (on 500) get_runtime_logs
+                              │           └→ create_or_merge_pr → (opt-in) merge_pr → human clicks /merge
                               └── ERROR → get_build_logs → fix → commit again
 ```
 
@@ -106,7 +109,8 @@ GitHub → Settings → Developer settings → **Personal access tokens** → Ge
 | Contents | **Read and write** |
 | Metadata | **Read-only** |
 | Pull requests | **Read and write** |
-| Everything else | **No access** — especially Workflows and Secrets |
+| Checks & Actions *(optional)* | **Read-only** (for `get_ci_checks` logs/annotations; degrades gracefully if omitted) |
+| Everything else | **No access** — especially Workflows write and Secrets |
 
 ### 4. (Optional, independent) Create a Vercel token
 
@@ -140,7 +144,7 @@ curl -s -X POST https://<your-app>.vercel.app/api/mcp \
 
 > "Scan my repo and add a dark-mode toggle on a preview branch."
 
-## The 14 tools
+## The 19 tools (18 by default; `merge_pr` requires `ALLOW_MERGE=true`)
 
 | Tool | What it does |
 |---|---|
@@ -150,16 +154,21 @@ curl -s -X POST https://<your-app>.vercel.app/api/mcp \
 | `read_files_batch` | Up to 20 files per call, middle-truncated, line-numbered |
 | `search_code` | GitHub code search with a local-scan fallback for non-default branches |
 | `create_branch` | Safe working branch, auto-namespaced `<ai_name>/<slug>` |
-| `commit_multiple_files` | N files → **one atomic commit** (create / update / delete) |
-| `create_or_merge_pr` | Open, update, read or merge the PR (merge is opt-in) |
+| `commit_multiple_files` | N files → **one atomic commit** (`upsert` / surgical `patch` / `delete`) |
+| `create_or_merge_pr` | Open, update, or inspect a PR (non-destructive; `destructiveHint: false`) |
+| `merge_pr` | Opt-in (`ALLOW_MERGE=true`, `destructiveHint: true`): runs CI + preview gates & mints a 10m `/merge` approval link |
+| `read_ai_handoffs` | Single-call digest of `ai/*/handoff.md` and `ai/*/db/` across assistants |
+| `get_ci_checks` | GitHub check runs, annotations & single-job error logs for a branch/SHA |
 | `get_preview_deployment` | Find and watch the Vercel build for a commit SHA; auto-matches project by `repo` |
 | `get_build_logs` | Ranked error extraction + a classification of whether it is fixable in code |
+| `inspect_preview_url` | SSRF-locked route health, latency, redirect & Next.js error-boundary checks |
+| `get_runtime_logs` | Bounded live NDJSON stream of recent Vercel runtime errors (Hobby retains ~1h) |
 | `inspect_db_schema` | Compact schema digest from a per-repo isolated sandbox seeded with your schema |
 | `test_sql_query` | Run SQL safely; SQLSTATE errors come back with an actionable hint |
 | `generate_migration_file` | Ledger → ordered, coalesced, idempotent, **verified** `migration.sql` |
 | `get_setup_status` | The server's configuration, your AI identity, and the limits |
 
-`tests/schema-budget.test.ts` fails the build if the combined tool schema exceeds **3,500 tokens**. The budget is the product.
+`tests/schema-budget.test.ts` fails the build if the combined 19-tool schema exceeds **4,500 tokens**. The budget is the product.
 
 ## Working with more than one AI
 
@@ -229,9 +238,9 @@ The compiler **coalesces** (two `ADD COLUMN`s on one table become one `ALTER TAB
 [ ] DASHBOARD_PASSWORD is set (>= 8 chars) and different from MCP_AUTH_SECRET
 [ ] MCP_AUTH_SECRET is 32+ random bytes from openssl/node — not a password you invented
 [ ] GITHUB_TOKEN is scoped to only the repositories you want Kodex to touch
-[ ] Its permissions are Contents RW, Metadata R, Pull requests RW (no Workflows/Secrets)
+[ ] Its permissions are Contents RW, Metadata R, Pull requests RW (+ optional Checks/Actions R)
 [ ] Branch protection is enabled on main in GitHub (Settings → Rules)
-[ ] ALLOW_MERGE is false (the default)
+[ ] ALLOW_MERGE is false (default) or you use the DASHBOARD_PASSWORD-locked /merge 1-click gate
 [ ] STAGING_DB_URL, if set, points at a THROWAWAY database
 [ ] A Spend Limit is set on your Vercel account
 [ ] The dashboard at / is healthy

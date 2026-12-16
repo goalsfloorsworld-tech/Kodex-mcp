@@ -204,6 +204,9 @@ export default async function Page() {
   if (!config.capabilities.dbToolsAvailable) {
     hiddenNotes.push("DB sandbox tools hidden (set GITHUB_TOKEN or STAGING_DB_URL to enable).");
   }
+  if (config.capabilities.githubConnected && !config.capabilities.allowMerge) {
+    hiddenNotes.push("merge_pr hidden (set ALLOW_MERGE=true to enable gated 1-click /merge approval).");
+  }
 
   const shownRepos = (report.repos ?? []).slice(0, 15);
   const totalRepos = report.totalRepos ?? 0;

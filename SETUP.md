@@ -12,18 +12,19 @@ You do **not** need every variable on day one. `kodex-mcp` dynamically enables t
 |---|---|---|---|
 | `DASHBOARD_PASSWORD` | **Required** | Unlocks the web console at `/` | Min 8 chars. Completely separate from `MCP_AUTH_SECRET`. Never editable from UI. |
 | `MCP_AUTH_SECRET` | **Required** | Authenticates AI clients on `/api/mcp` (`Bearer` token) | Min 32 chars (`openssl rand -hex 32`). Without it, `/api/mcp` returns `503`. |
-| `GITHUB_TOKEN` | **Recommended** (Required for repo/code tools) | Exposes 8 GitHub tools + DB schema/ledger tools | Multi-repo capable. Fine-grained PAT (or classic PAT if using `create_repo`). |
-| `KODEX_VERCEL_TOKEN` | **Optional** | Exposes `get_preview_deployment` + `get_build_logs` and auto-matches Vercel projects | Omit if you don't use Vercel previews (`KODEX_`-prefixed to avoid Vercel system env collision). |
+| `GITHUB_TOKEN` | **Recommended** (Required for repo/code tools) | Exposes 10 GitHub tools (+ `merge_pr` if enabled) + DB schema/ledger tools | Multi-repo capable. Fine-grained PAT (add optional Checks/Actions: Read for `get_ci_checks`). |
+| `KODEX_VERCEL_TOKEN` | **Optional** | Exposes `get_preview_deployment`, `get_build_logs`, `inspect_preview_url`, `get_runtime_logs` | Omit if you don't use Vercel previews (`KODEX_`-prefixed to avoid Vercel system env collision). |
 | `KODEX_VERCEL_TEAM_ID` | **Optional** | Team-scoped Vercel API access | **Required if your Vercel projects belong to a Team** (otherwise Vercel returns 404). |
-| `KODEX_VERCEL_PROTECTION_BYPASS` | **Optional** | Appends bypass query params to preview URLs | Only needed if Vercel Deployment Protection is enabled on your preview apps. |
+| `KODEX_VERCEL_PROTECTION_BYPASS` | **Optional** | Sent via `x-vercel-protection-bypass` header by `inspect_preview_url` & preview links | Only needed if Vercel Deployment Protection is enabled on your preview apps. |
 | `GITHUB_REPO` | **Optional** | Default fallback `owner/name` when `repo` arg is omitted | Leave blank for pure multi-repo mode (`list_repos` → pass `repo`). |
 | `KODEX_VERCEL_PROJECT_ID` | **Optional** | Fallback Vercel Project ID if auto-matching misses | Usually unnecessary because Kodex auto-matches `owner/repo` via Vercel `/v9/projects`. |
 | `STAGING_DB_URL` | **Optional** | Mode B: runs SQL sandbox against a real throwaway Postgres | Leave blank for Mode A (zero-config embedded PGlite WASM). **Never** use production DB URL. |
-| `ALLOW_MERGE` | **Optional** | Lets AI merge PRs via `create_or_merge_pr` | Default `false` (**recommended**: keep `false` so a human reviews & merges). |
+| `ALLOW_MERGE` | **Optional** | Exposes `merge_pr` (gated CI/preview + 10m `/merge` approval link) | Default `false` (`merge_pr` hidden; never merges directly from AI calls even when `true`). |
 
 ### What tools appear for each setup?
-- **`GITHUB_TOKEN` + `KODEX_VERCEL_TOKEN`** → **14 tools** (8 GitHub + 2 Vercel + 3 DB Sandbox + 1 `get_setup_status`)
-- **`GITHUB_TOKEN` only** (no Vercel) → **12 tools** (Vercel tools completely hidden)
+- **`GITHUB_TOKEN` + `KODEX_VERCEL_TOKEN` + `ALLOW_MERGE=true`** → **19 tools** (10 GitHub + `merge_pr` + 4 Vercel + 3 DB Sandbox + 1 `get_setup_status`)
+- **`GITHUB_TOKEN` + `KODEX_VERCEL_TOKEN`** (default `ALLOW_MERGE=false`) → **18 tools** (`merge_pr` hidden)
+- **`GITHUB_TOKEN` only** (no Vercel) → **14 tools** (Vercel tools completely hidden; 15 if `ALLOW_MERGE=true`)
 - **`STAGING_DB_URL` only** (no GitHub, no Vercel) → **4 tools** (3 DB Sandbox + 1 `get_setup_status`)
 - **Minimal (`DASHBOARD_PASSWORD` + `MCP_AUTH_SECRET` only)** → **1 tool** (`get_setup_status`)
 
@@ -60,7 +61,8 @@ Go to **GitHub → Settings → Developer settings → Personal access tokens �
   - **Contents:** Read and write
   - **Metadata:** Read-only
   - **Pull requests:** Read and write
-- **Everything else:** No access (especially keep **Workflows** and **Secrets** disabled).
+  - **Checks & Actions *(optional)*:** Read-only (lets `get_ci_checks` and `merge_pr` pre-flight gates inspect CI status and job failure logs; omitted gracefully with warnings if not granted)
+- **Everything else:** No access (especially keep **Workflows** write and **Secrets** disabled).
 
 > **Important limitation of Fine-grained PATs:** If a fine-grained PAT is locked to *"Only select repositories"*, GitHub returns `403` when calling `create_repo`. If you want AI assistants to create brand-new repositories via `create_repo`, use Option B below (or create the repo on GitHub first and add it to the PAT).
 
@@ -126,7 +128,7 @@ Open `http://localhost:3000`.
    - **Configuration:** `DASHBOARD_PASSWORD` ok, `MCP_AUTH_SECRET` ok, `GitHub token` valid + pushable repo count, `Vercel` valid + linked project count (if configured).
    - **Connected repositories:** Each accessible repo shows `Vercel · <project>` (auto-matched) or `GitHub only`.
    - **Database sandbox:** `Sandbox self-test` passes (confirms PGlite WASM is bundled properly).
-   - **Tools exposed:** Confirms exact active tool count (e.g. `12` or `14`).
+   - **Tools exposed:** Confirms exact active tool count (e.g. `14`, `18`, or `19`).
 4. Click **Re-run checks** anytime after changing Vercel env vars + redeploying.
 
 ---
@@ -159,9 +161,12 @@ curl -s -X POST https://<your-kodex>.vercel.app/api/mcp \
 1. **Multi-Repo Workflow:**
    - Start prompts with: *"List my repos and work on `owner/my-app`"* — the AI calls `list_repos`, sees all pushable repos + linked Vercel projects, and passes `repo: "owner/my-app"` to every tool.
    - To start a brand-new project: *"Create a new private repo named `my-saas` and link it to Vercel"* (`create_repo` with `link_vercel: true`).
-2. **Keep `ALLOW_MERGE=false`:** Let the AI open PRs (`create_or_merge_pr`) and give you the Vercel preview URL; you review and merge on GitHub.
-3. **Never touch production DB automatically:** Run SQL safely via `test_sql_query`, let `generate_migration_file` output a verified, idempotent SQL file under `ai/<ai_name>/db/`, then paste it into Supabase SQL Editor yourself after merging.
-4. **Cross-AI Handoff:** Each assistant writes a single rolling `ai/<ai_name>/handoff.md`. To switch from Claude to Gemini/Cursor, simply prompt: *"Read `ai/claude/handoff.md` in `owner/my-app` and continue."*
+2. **Safe Merge Workflow (`ALLOW_MERGE=false` vs `/merge` Gate):**
+   - Keep `ALLOW_MERGE=false` to let the AI open PRs (`create_or_merge_pr`) while you merge on GitHub.
+   - Or set `ALLOW_MERGE=true` to expose `merge_pr`: it runs CI + Vercel `READY` gates and gives you a 10-minute HMAC-signed `/merge` link where you confirm the merge with 1 click behind `DASHBOARD_PASSWORD` (preventing silent AI merges even with client auto-allow).
+3. **Surgical Edits & Live Verification:** The AI can use `operation: "patch"` on `commit_multiple_files` for targeted hunks on large files, `inspect_preview_url` to verify live SSR routes, and `get_runtime_logs` to debug preview 500s.
+4. **Never touch production DB automatically:** Run SQL safely via `test_sql_query`, let `generate_migration_file` output a verified, idempotent SQL file under `ai/<ai_name>/db/`, then paste it into Supabase SQL Editor yourself after merging.
+5. **Cross-AI Handoff:** Each assistant writes a single rolling `ai/<ai_name>/handoff.md`. To switch from Claude to Gemini/Cursor, prompt: *"Call `read_ai_handoffs` in `owner/my-app` and continue."*
 5. **If a Secret Leaks:**
    - Rotate `MCP_AUTH_SECRET` or `DASHBOARD_PASSWORD` in Vercel → Redeploy.
    - Revoke `GITHUB_TOKEN` / `KODEX_VERCEL_TOKEN` immediately.

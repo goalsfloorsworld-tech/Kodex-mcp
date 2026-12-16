@@ -19,7 +19,7 @@ import {
  * than most tasks. Keeping this small IS the product, so it is asserted rather
  * than merely documented.
  */
-const BUDGET_TOKENS = 3_500;
+const BUDGET_TOKENS = 4_500;
 
 function serialiseToolSchema(tool: (typeof ALL_TOOLS)[number]): string {
   const { title, description, inputSchema } = tool.config as {
@@ -30,7 +30,7 @@ function serialiseToolSchema(tool: (typeof ALL_TOOLS)[number]): string {
 }
 
 afterEach(() => {
-  for (const k of ["GITHUB_TOKEN", "GITHUB_REPO", "KODEX_VERCEL_TOKEN", "KODEX_VERCEL_PROJECT_ID", "STAGING_DB_URL"]) {
+  for (const k of ["GITHUB_TOKEN", "GITHUB_REPO", "KODEX_VERCEL_TOKEN", "KODEX_VERCEL_PROJECT_ID", "STAGING_DB_URL", "ALLOW_MERGE"]) {
     delete process.env[k];
   }
 });
@@ -39,7 +39,7 @@ describe("tool schema token budget", () => {
   const perTool = ALL_TOOLS.map((t) => ({ name: t.name, tokens: estimateTokens(serialiseToolSchema(t)) }));
   const total = perTool.reduce((sum, t) => sum + t.tokens, 0);
 
-  it(`keeps the whole 14-tool list under ${BUDGET_TOKENS} tokens`, () => {
+  it(`keeps the whole 19-tool list under ${BUDGET_TOKENS} tokens`, () => {
     const table = perTool
       .sort((a, b) => b.tokens - a.tokens)
       .map((t) => `  ${t.name.padEnd(26)} ${t.tokens}`)
@@ -61,7 +61,7 @@ describe("tool schema token budget", () => {
 });
 
 describe("tool surface", () => {
-  it("exposes exactly the 14 documented tools in ALL_TOOLS", () => {
+  it("exposes exactly the 19 documented tools in ALL_TOOLS", () => {
     expect(ALL_TOOLS.map((t) => t.name).sort()).toEqual([
       "commit_multiple_files",
       "create_branch",
@@ -69,15 +69,27 @@ describe("tool surface", () => {
       "create_repo",
       "generate_migration_file",
       "get_build_logs",
+      "get_ci_checks",
       "get_preview_deployment",
+      "get_runtime_logs",
       "get_setup_status",
       "inspect_db_schema",
+      "inspect_preview_url",
       "list_repos",
+      "merge_pr",
+      "read_ai_handoffs",
       "read_files_batch",
       "scan_repo_structure",
       "search_code",
       "test_sql_query",
     ]);
+  });
+
+  it("annotates merge_pr as destructive and create_or_merge_pr as non-destructive", () => {
+    const mergeTool = ALL_TOOLS.find((t) => t.name === "merge_pr");
+    const prTool = ALL_TOOLS.find((t) => t.name === "create_or_merge_pr");
+    expect((mergeTool?.config as { annotations?: { destructiveHint?: boolean } }).annotations?.destructiveHint).toBe(true);
+    expect((prTool?.config as { annotations?: { destructiveHint?: boolean } }).annotations?.destructiveHint).toBe(false);
   });
 
   it("every tool has a title, a description and a zod object schema", () => {
@@ -112,9 +124,11 @@ describe("tool surface", () => {
     expect(withAiName).toContain("commit_multiple_files");
   });
 
-  it("the instructions teach multi-repo discovery and the ai/ workspace convention", () => {
+  it("the instructions teach multi-repo discovery, patch mode, and the ai/ workspace convention", () => {
     expect(SERVER_INSTRUCTIONS).toContain("list_repos");
     expect(SERVER_INSTRUCTIONS).toContain("create_repo");
+    expect(SERVER_INSTRUCTIONS).toContain("operation:'patch'");
+    expect(SERVER_INSTRUCTIONS).toContain("read_ai_handoffs");
     expect(SERVER_INSTRUCTIONS).toContain("ai/<your_name>/handoff.md");
     expect(SERVER_INSTRUCTIONS).toContain(".env.example");
     expect(SERVER_INSTRUCTIONS).toContain("protected branches");
@@ -130,20 +144,22 @@ describe("dynamic tool exposure (tools/list)", () => {
     expect(instructions).not.toContain("get_build_logs");
   });
 
-  it("GitHub only -> exposes 12 tools (8 GitHub + 3 DB + 1 status), hides Vercel", () => {
+  it("GitHub only -> exposes 14 tools (10 GitHub + 3 DB + 1 status), hides Vercel", () => {
     process.env.GITHUB_TOKEN = "github_pat_exampletoken";
     const cfg = resolveRuntimeConfig();
     const names = getActiveTools(cfg).map((t) => t.name).sort();
-    expect(names).toHaveLength(12);
+    expect(names).toHaveLength(14);
     expect(names).toEqual([
       "commit_multiple_files",
       "create_branch",
       "create_or_merge_pr",
       "create_repo",
       "generate_migration_file",
+      "get_ci_checks",
       "get_setup_status",
       "inspect_db_schema",
       "list_repos",
+      "read_ai_handoffs",
       "read_files_batch",
       "scan_repo_structure",
       "search_code",
@@ -151,10 +167,15 @@ describe("dynamic tool exposure (tools/list)", () => {
     ]);
     expect(names).not.toContain("get_preview_deployment");
     expect(names).not.toContain("get_build_logs");
+    expect(names).not.toContain("inspect_preview_url");
+    expect(names).not.toContain("get_runtime_logs");
 
     const instructions = buildServerInstructions(cfg);
+    expect(instructions).toContain("get_ci_checks");
     expect(instructions).not.toContain("get_preview_deployment");
     expect(instructions).not.toContain("get_build_logs");
+    expect(instructions).not.toContain("inspect_preview_url");
+    expect(instructions).not.toContain("get_runtime_logs");
   });
 
   it("STAGING_DB_URL only -> exposes DB sandbox + get_setup_status (4 tools) without GitHub", () => {
@@ -168,13 +189,23 @@ describe("dynamic tool exposure (tools/list)", () => {
     ]);
   });
 
-  it("GitHub + Vercel -> exposes all 14 tools and includes preview instructions", () => {
+  it("GitHub + Vercel -> exposes 18 tools by default and 19 tools when ALLOW_MERGE=true", () => {
     process.env.GITHUB_TOKEN = "github_pat_exampletoken";
     process.env.KODEX_VERCEL_TOKEN = "vercel_token_example";
-    const cfg = resolveRuntimeConfig();
-    expect(getActiveTools(cfg)).toHaveLength(14);
-    expect(buildServerInstructions(cfg)).toContain("get_preview_deployment");
-    expect(buildServerInstructions(cfg)).toContain("get_build_logs");
+    const cfgDefault = resolveRuntimeConfig();
+    expect(getActiveTools(cfgDefault)).toHaveLength(18);
+    expect(getActiveTools(cfgDefault).map((t) => t.name)).not.toContain("merge_pr");
+
+    process.env.ALLOW_MERGE = "true";
+    const cfgMerge = resolveRuntimeConfig();
+    expect(getActiveTools(cfgMerge)).toHaveLength(19);
+    const instructions = buildServerInstructions(cfgMerge);
+    expect(instructions).toContain("get_preview_deployment");
+    expect(instructions).toContain("get_build_logs");
+    expect(instructions).toContain("inspect_preview_url");
+    expect(instructions).toContain("get_ci_checks");
+    expect(instructions).toContain("get_runtime_logs");
+    expect(instructions).toContain("merge_pr");
 
     const registered: string[] = [];
     registerTools(
@@ -184,14 +215,14 @@ describe("dynamic tool exposure (tools/list)", () => {
           return {} as never;
         }) as never,
       } as never,
-      cfg,
+      cfgMerge,
     );
-    expect(registered).toHaveLength(14);
+    expect(registered).toHaveLength(19);
   });
 });
 
 describe("registration", () => {
-  it("registers all 14 tools on the server when registerAllTools is called", () => {
+  it("registers all 19 tools on the server when registerAllTools is called", () => {
     const registered: string[] = [];
     registerAllTools({
       registerTool: ((name: string) => {

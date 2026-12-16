@@ -46,7 +46,7 @@ It is a React Server Component. Checks run on the server, in parallel, on every 
 │  ┌─ 3 · Security posture ─────────────────────────────────────────────┐  │
 │  │ ✅  Protected branches   main, master, production, prod, develop,  │  │
 │  │                          staging, release/*  (+ repo default)      │  │
-│  │ ✅  Autonomous merge     disabled (ALLOW_MERGE=false)              │  │
+│  │ ✅  PR merge gate        disabled — merge directly on GitHub       │  │
 │  │ ⚠️  GitHub branch rule   not detected on `main`  ·  [How to add →] │  │
 │  │ ✅  Secret path blocking .env*, *.pem, *.key, id_rsa, credentials  │  │
 │  └────────────────────────────────────────────────────────────────────┘  │
@@ -66,12 +66,10 @@ It is a React Server Component. Checks run on the server, in parallel, on every 
 │  │     cookie. The secret never appears in a URL.                      │  │
 │  └────────────────────────────────────────────────────────────────────┘  │
 │                                                                          │
-│  ┌─ 5 · Tools exposed (12) ───────────────────────────────────────────┐  │
-│  │  scan_repo_structure · read_files_batch · search_code ·            │  │
-│  │  create_branch · commit_multiple_files · create_or_merge_pr ·      │  │
-│  │  get_preview_deployment · get_build_logs · inspect_db_schema ·     │  │
-│  │  test_sql_query · generate_migration_file · get_setup_status       │  │
-│  │                                  ~2,620 tokens of schema total     │  │
+│  ┌─ 5 · Tools exposed (18) ───────────────────────────────────────────┐  │
+│  │  list_repos · create_repo · scan_repo_structure · read_files_batch │  │
+│  │  search_code · create_branch · commit_multiple_files · …           │  │
+│  │                                  ~4,100 tokens of schema total     │  │
 │  └────────────────────────────────────────────────────────────────────┘  │
 │                                                                          │
 │  Docs · GitHub · Report an issue · MIT                                   │
@@ -388,7 +386,8 @@ The `plan/` directory itself ships in the repo. It is unusually good onboarding 
    - Can I use several AIs?    Yes. Each gets its own `<name>/*` branches and
                                `ai/<name>/` workspace. That is the point.
    - Does it work with GitLab / Netlify / Railway?  Not in v1. Issue #___.
-   - Can it merge to main for me?  Only with ALLOW_MERGE=true. Off by default.
+   - Can it merge to main for me?  Never silently — with ALLOW_MERGE=true it
+                                  verifies CI/preview gates and mints a 1-click /merge approval link behind DASHBOARD_PASSWORD.
    - Does it send my code anywhere?  Only to GitHub and Vercel, both yours.
      No telemetry, no third parties. Grep the repo for `fetch(`.
 

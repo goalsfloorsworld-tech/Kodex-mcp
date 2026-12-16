@@ -119,8 +119,20 @@ export async function ensureLedgerBranch(gh: GH, target?: RepoRef): Promise<void
     if (httpStatus(e) !== 404) throw toToolError(e, "checking the ledger branch");
   }
 
-  // Empty tree -> root commit with NO parents -> new ref. Touches nothing else.
-  const tree = await gh.rest.git.createTree({ owner, repo, tree: [] });
+  // Non-empty root tree -> root commit with NO parents -> new ref. Touches nothing else.
+  // GitHub rejects `tree: []` with 422 "Invalid tree info", so seed a tiny README.
+  const tree = await gh.rest.git.createTree({
+    owner,
+    repo,
+    tree: [
+      {
+        path: ".kodex/README.md",
+        mode: "100644",
+        type: "blob",
+        content: "# Kodex Sandbox Ledger\n\nAutomated session ledgers for SQL sandbox replay.\n",
+      },
+    ],
+  });
   const commit = await gh.rest.git.createCommit({
     owner,
     repo,

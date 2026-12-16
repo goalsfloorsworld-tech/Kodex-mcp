@@ -9,12 +9,15 @@ import {
 } from "@/lib/tools/db-tools";
 import {
   commitMultipleFilesTool, createBranchTool, createOrMergePrTool,
-  createRepoTool, listReposTool, readFilesBatchTool, scanRepoStructureTool, searchCodeTool,
+  createRepoTool, getCiChecksTool, listReposTool, mergePrTool, readAiHandoffsTool, readFilesBatchTool,
+  scanRepoStructureTool, searchCodeTool,
 } from "@/lib/tools/github-tools";
 import { getSetupStatusTool } from "@/lib/tools/status-tool";
-import { getBuildLogsTool, getPreviewDeploymentTool } from "@/lib/tools/vercel-tools";
+import {
+  getBuildLogsTool, getPreviewDeploymentTool, getRuntimeLogsTool, inspectPreviewUrlTool,
+} from "@/lib/tools/vercel-tools";
 
-/** The complete tool set (14 tools). Adding one here is the only way to expose it. */
+/** The complete tool set (19 tools). Adding one here is the only way to expose it. */
 export const ALL_TOOLS = [
   listReposTool,
   createRepoTool,
@@ -24,8 +27,13 @@ export const ALL_TOOLS = [
   createBranchTool,
   commitMultipleFilesTool,
   createOrMergePrTool,
+  mergePrTool,
+  readAiHandoffsTool,
+  getCiChecksTool,
   getPreviewDeploymentTool,
   getBuildLogsTool,
+  inspectPreviewUrlTool,
+  getRuntimeLogsTool,
   inspectDbSchemaTool,
   testSqlQueryTool,
   generateMigrationFileTool,
@@ -41,7 +49,7 @@ export function getActiveTools(config: RuntimeConfig = resolveRuntimeConfig()): 
 }
 
 export function buildServerInstructions(config: RuntimeConfig): string {
-  const { githubConnected, vercelConnected, dbToolsAvailable } = config.capabilities;
+  const { githubConnected, vercelConnected, dbToolsAvailable, allowMerge } = config.capabilities;
   const lines: string[] = [
     "Kodex MCP drives a safe multi-repo code + database change loop.",
     "",
@@ -58,12 +66,13 @@ export function buildServerInstructions(config: RuntimeConfig): string {
     if (githubConnected && vercelConnected) {
       lines.push(
         "scan_repo_structure -> read_files_batch -> create_branch -> commit_multiple_files ->",
-        "get_preview_deployment -> (on ERROR) get_build_logs -> fix -> commit again.",
+        "get_preview_deployment -> (on ERROR) get_build_logs -> (on READY) inspect_preview_url / get_ci_checks ->",
+        "(on 500) get_runtime_logs -> fix -> commit again.",
       );
     } else if (githubConnected) {
       lines.push(
         "scan_repo_structure -> read_files_batch -> create_branch -> commit_multiple_files ->",
-        "create_or_merge_pr.",
+        "get_ci_checks -> create_or_merge_pr.",
       );
     }
     if (dbToolsAvailable) {
@@ -79,8 +88,13 @@ export function buildServerInstructions(config: RuntimeConfig): string {
       "  are refused by the SERVER. Always work on your own '<ai_name>/<slug>' branch.",
       "- Never try to read .env files; the server refuses and it is never necessary.",
       "  Read .env.example instead — it lists the variable NAMES.",
-      "- Batch your reads and your commits. One commit per logical change, not one per file.",
+      "- Batch your reads and commits. Use operation:'patch' on commit_multiple_files for targeted edits to large files.",
     );
+    if (allowMerge) {
+      lines.push(
+        "- merge_pr verifies CI & preview gates and returns a /merge human approval link; never expect a silent merge.",
+      );
+    }
   } else {
     lines.push("- Call get_setup_status to inspect which integrations are currently connected.");
   }
@@ -97,8 +111,8 @@ export function buildServerInstructions(config: RuntimeConfig): string {
       "",
       "MULTI-AI WORKSPACE:",
       "Each assistant keeps ONE workspace per repo at 'ai/<your_name>/'.",
-      "Rewrite 'ai/<your_name>/handoff.md' IN PLACE (<=150 lines: Objective, Decisions,",
-      "Files changed, Preview, Next steps, Open questions) so another AI can resume cold.",
+      "Call read_ai_handoffs to resume another AI's work. Rewrite 'ai/<your_name>/handoff.md'",
+      "IN PLACE (<=150 lines: Objective, Decisions, Files changed, Preview, Next steps, Open questions).",
       "Migrations go in 'ai/<your_name>/db/'. Call get_setup_status for your name.",
     );
   }
@@ -116,16 +130,36 @@ export const SERVER_INSTRUCTIONS = buildServerInstructions({
     vercelConnected: true,
     stagingDbConfigured: false,
     dbToolsAvailable: true,
+    allowMerge: true,
   },
 });
 
+export type RegisterOptions = {
+  requestOrigin?: string;
+};
+
 type ServerLike = Pick<McpServer, "registerTool">;
 
-function registerToolList(server: ServerLike, tools: readonly RegisteredTool[]): void {
+function registerToolList(
+  server: ServerLike,
+  tools: readonly RegisteredTool[],
+  opts?: RegisterOptions,
+): void {
   for (const tool of tools) {
+    const cfg = tool.config as {
+      title?: string;
+      description?: string;
+      inputSchema?: unknown;
+      annotations?: Record<string, unknown>;
+    };
     server.registerTool(
       tool.name,
-      tool.config as never,
+      {
+        title: cfg.title,
+        description: cfg.description,
+        inputSchema: cfg.inputSchema,
+        ...(cfg.annotations ? { annotations: cfg.annotations } : {}),
+      } as never,
       (async (args: unknown, ctx: unknown) => {
         const limit = hitRateLimit();
         if (!limit.ok) {
@@ -134,7 +168,7 @@ function registerToolList(server: ServerLike, tools: readonly RegisteredTool[]):
             `Wait ${limit.retryAfter}s and retry. If you are in a retry loop, stop and report to the user.`);
         }
         try {
-          return await (tool.handler as (a: unknown, c: unknown) => Promise<unknown>)(args, ctx);
+          return await (tool.handler as (a: unknown, c: unknown, m?: RegisterOptions) => Promise<unknown>)(args, ctx, opts);
         } catch (e) {
           return fail("UPSTREAM_ERROR",
             `${tool.name} failed: ${e instanceof Error ? e.message : String(e)}`,
@@ -146,9 +180,13 @@ function registerToolList(server: ServerLike, tools: readonly RegisteredTool[]):
 }
 
 /** Dynamically register only the tools enabled by `config`. */
-export function registerTools(server: ServerLike, config: RuntimeConfig = resolveRuntimeConfig()): RegisteredTool[] {
+export function registerTools(
+  server: ServerLike,
+  config: RuntimeConfig = resolveRuntimeConfig(),
+  opts?: RegisterOptions,
+): RegisteredTool[] {
   const tools = getActiveTools(config);
-  registerToolList(server, tools);
+  registerToolList(server, tools, opts);
   return tools;
 }
 

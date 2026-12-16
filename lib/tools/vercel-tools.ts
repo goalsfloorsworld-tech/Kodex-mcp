@@ -5,6 +5,8 @@ import { ToolError } from "@/lib/mcp/errors";
 import { failFrom, ok } from "@/lib/mcp/respond";
 import { failedDeploymentsOnBranch, watchPreviewDeployment } from "@/lib/vercel/deployments";
 import { getBuildLogs } from "@/lib/vercel/logs";
+import { inspectPreviewUrl } from "@/lib/vercel/preview-inspect";
+import { getRuntimeLogs } from "@/lib/vercel/runtime-logs";
 
 export const getPreviewDeploymentTool = {
   name: "get_preview_deployment",
@@ -66,6 +68,73 @@ export const getBuildLogsTool = {
       return ok(payload);
     } catch (e) {
       return failFrom(e, "get_build_logs");
+    }
+  },
+};
+
+export const inspectPreviewUrlTool = {
+  name: "inspect_preview_url",
+  config: {
+    title: "Inspect Preview URL",
+    description:
+      "Check HTTP status, redirects, latency, and SSR/Next.js error boundaries across routes on the repo's verified Vercel preview deployment.",
+    inputSchema: z.object({
+      repo: z.string().optional().describe("Target repo 'owner/name'."),
+      deployment_id: z.string().optional().describe("From get_preview_deployment; verified against repo's project."),
+      commit_sha: z.string().optional(),
+      branch: z.string().optional(),
+      routes: z.array(z.string().min(1).max(200)).min(1).max(8).default(["/"])
+        .describe("Relative '/' routes to check (max 8)."),
+      method: z.enum(["GET", "HEAD"]).default("GET"),
+    }),
+  },
+  handler: async (args: {
+    repo?: string;
+    deployment_id?: string;
+    commit_sha?: string;
+    branch?: string;
+    routes?: string[];
+    method?: "GET" | "HEAD";
+  }) => {
+    try {
+      return ok(await inspectPreviewUrl(args));
+    } catch (e) {
+      return failFrom(e, "inspect_preview_url");
+    }
+  },
+};
+
+export const getRuntimeLogsTool = {
+  name: "get_runtime_logs",
+  config: {
+    title: "Get Runtime Logs",
+    description:
+      "Stream recent serverless/edge runtime error logs from a Vercel preview deployment (Hobby retains ~1h). Trigger routes via inspect_preview_url first if empty.",
+    inputSchema: z.object({
+      repo: z.string().optional().describe("Target repo 'owner/name'."),
+      deployment_id: z.string().optional().describe("From get_preview_deployment; auto-resolved if omitted."),
+      commit_sha: z.string().optional(),
+      branch: z.string().optional(),
+      level: z.enum(["error", "all"]).default("error"),
+      since_minutes: z.number().int().min(1).max(60).default(15),
+      path_filter: z.string().max(200).optional(),
+      max_entries: z.number().int().min(1).max(100).default(30),
+    }),
+  },
+  handler: async (args: {
+    repo?: string;
+    deployment_id?: string;
+    commit_sha?: string;
+    branch?: string;
+    level?: "error" | "all";
+    since_minutes?: number;
+    path_filter?: string;
+    max_entries?: number;
+  }) => {
+    try {
+      return ok(await getRuntimeLogs(args));
+    } catch (e) {
+      return failFrom(e, "get_runtime_logs");
     }
   },
 };

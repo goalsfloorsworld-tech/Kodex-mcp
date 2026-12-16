@@ -1,6 +1,7 @@
 import { BINARY_EXT, LIMITS } from "@/lib/config/constants";
 import { type GH, pMap, requireRepo } from "@/lib/github/client";
 import { assertPathAllowed } from "@/lib/guards/paths";
+import { isTestFixturePath } from "@/lib/guards/redact";
 import { middleTruncate, numberLines } from "@/lib/mcp/budget";
 import { ToolError, httpStatus, isToolError } from "@/lib/mcp/errors";
 
@@ -37,6 +38,7 @@ export async function readFilesBatch(
   files: ReadFile[];
   errors: Array<{ path: string; error: string; message?: string }>;
   blocked: Array<{ path: string; error: string; message: string }>;
+  warnings?: string[];
   total_bytes: number;
 }> {
   const { owner, repo } = requireRepo(args.repo);
@@ -159,5 +161,10 @@ export async function readFilesBatch(
       "Call scan_repo_structure to list real paths at this ref.");
   }
 
-  return { ref: ref ?? "(default branch)", files, errors, blocked, total_bytes: totalBytes };
+  const hasTestFixtures = files.some((f) => f.content !== null && isTestFixturePath(f.path));
+  const warnings = hasTestFixtures
+    ? ["Heuristic token-shape redaction was relaxed for test/fixture paths; configured server secrets remain redacted."]
+    : undefined;
+
+  return { ref: ref ?? "(default branch)", files, errors, blocked, warnings, total_bytes: totalBytes };
 }

@@ -3,7 +3,7 @@ import { type GH, type RepoRef, repoDefaultBranch, requireRepo } from "@/lib/git
 import { assertBranchAllowed, assertValidBranchName } from "@/lib/guards/branches";
 import { ToolError, httpStatus, toToolError } from "@/lib/mcp/errors";
 
-export type PrAction = "create" | "update" | "merge" | "get";
+export type PrAction = "create" | "update" | "get";
 
 export type PrPayload = {
   action: PrAction;
@@ -25,7 +25,7 @@ export type PrPayload = {
   next_step: string;
 };
 
-async function findOpenPr(gh: GH, target: RepoRef, head: string) {
+export async function findOpenPr(gh: GH, target: RepoRef, head: string) {
   const { owner, repo } = target;
   const { data } = await gh.rest.pulls.list({
     owner, repo, state: "open", head: `${owner}:${head}`, per_page: 5,
@@ -44,8 +44,6 @@ export async function createOrMergePr(
     body?: string;
     draft?: boolean;
     pr_number?: number;
-    merge_method?: "squash" | "merge" | "rebase";
-    delete_branch_after_merge?: boolean;
   },
 ): Promise<PrPayload> {
   const target = requireRepo(args.repo);
@@ -128,6 +126,14 @@ export async function createOrMergePr(
     }
   }
 
+  if ((action as string) === "merge") {
+    throw new ToolError(
+      "VALIDATION",
+      'create_or_merge_pr no longer merges pull requests (action:"merge" was removed).',
+      "Use merge_pr (when ALLOW_MERGE=true) to mint a human approval link on /merge, or share the PR URL.",
+    );
+  }
+
   if (action === "update") {
     const number = await resolveNumber();
     const { data } = await gh.rest.pulls.update({
@@ -139,42 +145,5 @@ export async function createOrMergePr(
     return { action, pr: shape(data), next_step: "The pull request body is updated." };
   }
 
-  // merge
-  if (!env.ALLOW_MERGE) {
-    throw new ToolError("NOT_CONFIGURED",
-      "Merging is disabled on this Kodex deployment (ALLOW_MERGE is not 'true').",
-      "Give the user the PR URL and let them merge on GitHub. To enable autonomous merges, set ALLOW_MERGE=true and redeploy.");
-  }
-
-  const number = await resolveNumber();
-  const { data: pr } = await gh.rest.pulls.get({ owner, repo, pull_number: number });
-
-  if (pr.merged) {
-    return { action, pr: shape(pr), next_step: "This pull request is already merged." };
-  }
-  if (pr.mergeable === false || ["dirty", "blocked", "behind"].includes(pr.mergeable_state ?? "")) {
-    throw new ToolError("CONFLICT",
-      `Pull request #${number} is not mergeable (state: ${pr.mergeable_state}).`,
-      pr.mergeable_state === "dirty"
-        ? "Resolve the merge conflicts on the branch and retry."
-        : "Branch protection or a required check is blocking the merge. The user must resolve it on GitHub.");
-  }
-
-  try {
-    await gh.rest.pulls.merge({
-      owner, repo, pull_number: number, merge_method: args.merge_method ?? "squash",
-    });
-  } catch (e) {
-    throw toToolError(e, `merging pull request #${number}`);
-  }
-
-  if (args.delete_branch_after_merge !== false) {
-    await gh.rest.git.deleteRef({ owner, repo, ref: `heads/${head}` }).catch(() => undefined);
-  }
-
-  const { data: after } = await gh.rest.pulls.get({ owner, repo, pull_number: number });
-  return {
-    action, pr: shape(after),
-    next_step: "Merged. If this change included a migration, remind the user to run it in the Supabase SQL Editor now.",
-  };
+  throw new ToolError("VALIDATION", `Unsupported PR action "${String(action)}". Use create, update, or get.`);
 }

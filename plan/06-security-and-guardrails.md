@@ -168,7 +168,8 @@ export function assertBranchAllowed(branch: string, repoDefaultBranch?: string):
 |---|---|
 | `create_branch` | on the **new** branch name (you may branch *from* `main`, never *create* `main`) |
 | `commit_multiple_files` | on `branch`, **before** step 0 of the commit sequence — no network call is made for a refused branch |
-| `create_or_merge_pr` | `head` must be non-protected; `base` must *be* protected or at least not equal `head` |
+| `create_or_merge_pr` | `head` must be non-protected; `base` must *be* protected or at least not equal `head` (`destructiveHint: false`, `merge` action removed) |
+| `merge_pr` + `/merge` | hidden unless `ALLOW_MERGE=true` (`destructiveHint: true`); runs CI & Vercel `READY` gates, mints 10m HMAC challenge, requires `DASHBOARD_PASSWORD` 1-click confirm + exact `sha: head_sha` lock |
 | `generate_migration_file` (`commit_to_branch`) | same as `commit_multiple_files` |
 | ledger writes | hard-coded to the orphan `kodex/sessions` branch; the branch name is a module constant in `branch.ts`, never caller-supplied, and every ledger commit message carries `[skip ci]` |
 | `ai/<ai_name>/` writes | the `ai_name` segment is sanitised to `[a-z0-9-]{1,24}`; `assertPathAllowed` still applies, so `ai/` cannot be used to reach `.env` or `.github/workflows/` |
@@ -183,7 +184,7 @@ export function assertBranchAllowed(branch: string, repoDefaultBranch?: string):
 
 ### 3.4 Merging
 
-`create_or_merge_pr({action:"merge"})` is gated on `ALLOW_MERGE=true`, which defaults to **false**. The default posture is: the AI opens the PR, the human clicks Merge. Users who want full autonomy opt in explicitly, in an env var, after reading what it means.
+`create_or_merge_pr` is non-destructive (`create` / `update` / `get` only). `merge_pr` is exposed only when `ALLOW_MERGE=true` (defaults to **false**) with MCP `destructiveHint: true`, and **never merges directly** from the AI call: it runs pre-merge CI & Vercel `READY` readiness checks and returns a 10-minute HMAC challenge link (`kodex_merge_v1`, domain-separated from `MCP_AUTH_SECRET`) to `/merge`, where the human signs in with `DASHBOARD_PASSWORD` and confirms with 1 click (enforcing GitHub `pulls.merge({ sha: head_sha })` TOCTOU protection).
 
 ---
 
@@ -399,7 +400,8 @@ GitHub → Settings → Developer settings → **Personal access tokens → Fine
 |---|---|---|
 | **Contents** | **Read and write** | trees, blobs, commits, refs, file reads, branch creation |
 | **Metadata** | **Read-only** | mandatory whenever Contents is granted; also the default-branch lookup |
-| **Pull requests** | **Read and write** | `create_or_merge_pr` |
+| **Pull requests** | **Read and write** | `create_or_merge_pr`, `merge_pr` |
+| **Checks & Actions** *(optional)* | **Read-only** | `get_ci_checks` and `merge_pr` pre-flight CI gate (degrades gracefully on 403) |
 
 **Explicitly NOT granted** — and the README says so, so users don't over-grant out of habit:
 

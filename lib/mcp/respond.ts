@@ -14,9 +14,13 @@ export type ToolResult = {
  * Redaction and budgeting live here, not in individual tools, so the guarantees
  * in plan/06 are structural rather than a convention somebody can forget.
  */
-export function ok(payload: Record<string, unknown>): ToolResult {
+export function ok(
+  payload: Record<string, unknown>,
+  opts: { preserveTestFixtureContent?: boolean } = {},
+): ToolResult {
   const withOk = { ok: true, ...payload };
-  const shaped = enforceResponseBudget(elideEmpty(redactSecrets(withOk)));
+  const redacted = redactSecrets(withOk, 0, opts);
+  const shaped = enforceResponseBudget(elideEmpty(redacted));
   return {
     content: [{ type: "text", text: safeStringify(shaped) }],
     structuredContent: shaped as Record<string, unknown>,

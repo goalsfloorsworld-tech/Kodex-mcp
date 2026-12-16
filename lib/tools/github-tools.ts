@@ -2,9 +2,12 @@ import { z } from "zod";
 import { LIMITS } from "@/lib/config/constants";
 import { env } from "@/lib/config/env";
 import { createBranch } from "@/lib/github/branch";
+import { getCiChecks } from "@/lib/github/checks";
 import { ghClient, resolveTargetRepo } from "@/lib/github/client";
 import { commitMultipleFiles } from "@/lib/github/commit";
 import { readFilesBatch } from "@/lib/github/files";
+import { readAiHandoffs } from "@/lib/github/handoffs";
+import { type MergeMethod, requestMergeApproval } from "@/lib/github/merge-gate";
 import { createOrMergePr } from "@/lib/github/pr";
 import { createRepo, listRepos } from "@/lib/github/repos";
 import { searchCode } from "@/lib/github/search";
@@ -114,7 +117,10 @@ export const readFilesBatchTool = {
     try {
       const gh = ghClient();
       const target = await resolveTargetRepo(args.repo, gh);
-      return ok({ repo: target.fullName, ...await readFilesBatch(gh, { ...args, repo: target.fullName }) });
+      return ok(
+        { repo: target.fullName, ...await readFilesBatch(gh, { ...args, repo: target.fullName }) },
+        { preserveTestFixtureContent: true },
+      );
     } catch (e) {
       return failFrom(e, "read_files_batch");
     }
@@ -206,15 +212,19 @@ export const commitMultipleFilesTool = {
   config: {
     title: "Commit Multiple Files",
     description:
-      "Write N files in ONE atomic Git commit. Refuses protected branches, CI workflows, and secret material.",
+      "Write N files in ONE atomic commit: full 'upsert', surgical 'patch' (exact search/replace hunks), or 'delete'. Refuses protected branches and secrets.",
     inputSchema: z.object({
       repo: repoField,
       branch: z.string().describe("Target branch. MUST NOT be a protected branch."),
       message: z.string().min(3).max(500).describe("First line <= 72 chars, imperative mood."),
       files: z.array(z.object({
         path: z.string().describe("Repo-relative path; parent dirs are created."),
-        content: z.string().optional().describe("FULL new content (replace, not patch). Omit for delete."),
-        operation: z.enum(["upsert", "delete"]).default("upsert"),
+        content: z.string().optional().describe("FULL new content for 'upsert'. Omit for 'patch'/'delete'."),
+        operation: z.enum(["upsert", "patch", "delete"]).default("upsert"),
+        patches: z.array(z.object({
+          search: z.string().min(1),
+          replace: z.string(),
+        })).min(1).max(20).optional().describe("Exact search/replace hunks for 'patch'."),
         encoding: z.enum(["utf-8", "base64"]).default("utf-8").describe("base64 for binary files only."),
         mode: z.enum(["100644", "100755"]).default("100644").describe("100755 for executables."),
       })).min(1).max(LIMITS.COMMIT_MAX_FILES),
@@ -226,7 +236,11 @@ export const commitMultipleFilesTool = {
   handler: async (
     args: {
       repo?: string; branch: string; message: string; expected_head_sha?: string; ai_name?: string;
-      files: Array<{ path: string; content?: string; operation?: "upsert" | "delete"; encoding?: "utf-8" | "base64"; mode?: "100644" | "100755" }>;
+      files: Array<{
+        path: string; content?: string; operation?: "upsert" | "patch" | "delete";
+        patches?: Array<{ search: string; replace: string }>;
+        encoding?: "utf-8" | "base64"; mode?: "100644" | "100755";
+      }>;
     },
     ctx?: unknown,
   ) => {
@@ -248,27 +262,25 @@ export const commitMultipleFilesTool = {
 export const createOrMergePrTool = {
   name: "create_or_merge_pr",
   config: {
-    title: "Create or Merge PR",
+    title: "Create or Update PR",
     description:
-      "Open, update, read or merge a pull request. Merging requires ALLOW_MERGE=true; by default the human merges.",
+      "Open, update, or inspect a pull request (non-destructive). Use merge_pr when ALLOW_MERGE=true for human-approved merges.",
+    annotations: { destructiveHint: false },
     inputSchema: z.object({
       repo: repoField,
-      action: z.enum(["create", "update", "merge", "get"]).default("create"),
+      action: z.enum(["create", "update", "get"]).default("create"),
       branch: z.string().describe("Head branch (your working branch)."),
       base: z.string().optional().describe("Defaults to repo default branch."),
       title: z.string().max(200).optional(),
       body: z.string().max(60_000).optional()
         .describe("Markdown: what changed, preview URL, migration SQL in a <details> block."),
       draft: z.boolean().default(false),
-      pr_number: z.number().int().optional().describe("For update/merge/get when branch is ambiguous."),
-      merge_method: z.enum(["squash", "merge", "rebase"]).default("squash"),
-      delete_branch_after_merge: z.boolean().default(true),
+      pr_number: z.number().int().optional().describe("For update/get when branch is ambiguous."),
     }),
   },
   handler: async (args: {
-    repo?: string; action?: "create" | "update" | "merge" | "get"; branch: string; base?: string;
+    repo?: string; action?: "create" | "update" | "get"; branch: string; base?: string;
     title?: string; body?: string; draft?: boolean; pr_number?: number;
-    merge_method?: "squash" | "merge" | "rebase"; delete_branch_after_merge?: boolean;
   }) => {
     try {
       const gh = ghClient();
@@ -276,6 +288,102 @@ export const createOrMergePrTool = {
       return ok({ repo: target.fullName, ...await createOrMergePr(gh, { ...args, repo: target.fullName }) } as unknown as Record<string, unknown>);
     } catch (e) {
       return failFrom(e, "create_or_merge_pr");
+    }
+  },
+};
+
+export const mergePrTool = {
+  name: "merge_pr",
+  config: {
+    title: "Merge Pull Request",
+    description:
+      "Run CI & preview readiness checks on an open PR and mint a 10-minute /merge human approval link (never merges directly).",
+    annotations: { destructiveHint: true, openWorldHint: true },
+    inputSchema: z.object({
+      repo: repoField,
+      pr_number: z.number().int().positive().optional().describe("Open PR number."),
+      branch: z.string().optional().describe("Head branch if pr_number is omitted."),
+      merge_method: z.enum(["squash", "merge", "rebase"]).default("squash"),
+      delete_branch_after_merge: z.boolean().default(true),
+    }),
+  },
+  handler: async (
+    args: {
+      repo?: string;
+      pr_number?: number;
+      branch?: string;
+      merge_method?: MergeMethod;
+      delete_branch_after_merge?: boolean;
+    },
+    _ctx?: unknown,
+    meta?: { requestOrigin?: string },
+  ) => {
+    try {
+      const gh = ghClient();
+      const target = await resolveTargetRepo(args.repo, gh);
+      return ok(
+        await requestMergeApproval(gh, {
+          ...args,
+          repo: target.fullName,
+          requestOrigin: meta?.requestOrigin,
+        }),
+      );
+    } catch (e) {
+      return failFrom(e, "merge_pr");
+    }
+  },
+};
+
+export const readAiHandoffsTool = {
+  name: "read_ai_handoffs",
+  config: {
+    title: "Read AI Handoffs",
+    description:
+      "Scan ai/*/handoff.md and ai/*/db/ on a branch in one call and return a structured digest to resume another AI's work.",
+    inputSchema: z.object({
+      repo: repoField,
+      ref: z.string().optional().describe("Branch, tag or SHA. Defaults to repo default branch."),
+      ai_name: z.string().max(32).optional().describe("Filter to one assistant (e.g. 'claude')."),
+    }),
+  },
+  handler: async (args: { repo?: string; ref?: string; ai_name?: string }) => {
+    try {
+      const gh = ghClient();
+      const target = await resolveTargetRepo(args.repo, gh);
+      return ok({ repo: target.fullName, ...await readAiHandoffs(gh, { ...args, repo: target.fullName }) });
+    } catch (e) {
+      return failFrom(e, "read_ai_handoffs");
+    }
+  },
+};
+
+export const getCiChecksTool = {
+  name: "get_ci_checks",
+  config: {
+    title: "Get CI Checks",
+    description:
+      "Inspect GitHub check runs and Actions workflow failures (annotations + single-job error log lines) for a branch or commit.",
+    inputSchema: z.object({
+      repo: repoField,
+      ref: z.string().optional().describe("Branch, tag or SHA. Defaults to repo default branch."),
+      run_id: z.number().int().positive().optional().describe("Specific GitHub Actions workflow run ID."),
+      include_logs: z.boolean().default(true).describe("Fetch single-job error logs when annotations are empty."),
+      max_lines: z.number().int().min(10).max(150).default(LIMITS.LOG_MAX_LINES),
+    }),
+  },
+  handler: async (args: {
+    repo?: string;
+    ref?: string;
+    run_id?: number;
+    include_logs?: boolean;
+    max_lines?: number;
+  }) => {
+    try {
+      const gh = ghClient();
+      const target = await resolveTargetRepo(args.repo, gh);
+      return ok(await getCiChecks(gh, { ...args, repo: target.fullName }));
+    } catch (e) {
+      return failFrom(e, "get_ci_checks");
     }
   },
 };

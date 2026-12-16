@@ -1,15 +1,22 @@
 import { LIMITS } from "@/lib/config/constants";
 import { resolveRuntimeConfig } from "@/lib/config/runtime";
 import { type GH, type RepoRef, pMap, repoDefaultBranch, requireRepo } from "@/lib/github/client";
+import { looksBinary } from "@/lib/github/files";
 import { assertBranchAllowed } from "@/lib/guards/branches";
 import { assertPathAllowed } from "@/lib/guards/paths";
 import { assertNoSecrets } from "@/lib/guards/secrets";
 import { ToolError, httpStatus, toToolError } from "@/lib/mcp/errors";
 
+export type PatchHunk = {
+  search: string;
+  replace: string;
+};
+
 export type CommitFile = {
   path: string;
   content?: string;
-  operation?: "upsert" | "delete";
+  operation?: "upsert" | "patch" | "delete";
+  patches?: PatchHunk[];
   encoding?: "utf-8" | "base64";
   mode?: "100644" | "100755";
 };
@@ -45,6 +52,69 @@ function assertBaseTree(baseTreeSha: string | undefined): asserts baseTreeSha is
   }
 }
 
+/**
+ * Apply ordered exact search/replace hunks to `original`.
+ * Preserves the original file's EOL style (\r\n vs \n) while normalizing line
+ * endings during matching. Strictly fails on 0 or >1 matches — never fuzzy-matches.
+ */
+export function applyPatches(
+  original: string,
+  patches: readonly PatchHunk[],
+  path: string,
+  branch: string,
+): string {
+  const hasCrlf = original.includes("\r\n");
+  const hasBareLf = /(?:^|[^\r])\n/.test(original);
+  const preserveCrlf = hasCrlf && !hasBareLf;
+
+  let current = original.replace(/\r\n/g, "\n");
+
+  for (let i = 0; i < patches.length; i++) {
+    const hunk = patches[i]!;
+    const needle = hunk.search.replace(/\r\n/g, "\n");
+    const replacement = hunk.replace.replace(/\r\n/g, "\n");
+
+    const first = current.indexOf(needle);
+    if (first === -1) {
+      throw new ToolError(
+        "CONFLICT",
+        `Patch hunk #${i + 1} search block not found in "${path}".`,
+        `Call read_files_batch on "${path}" at branch "${branch}" and supply exact lines.`,
+      );
+    }
+
+    let count = 1;
+    let cursor = first + 1;
+    while (true) {
+      const next = current.indexOf(needle, cursor);
+      if (next === -1) break;
+      count++;
+      cursor = next + 1;
+    }
+
+    if (count > 1) {
+      throw new ToolError(
+        "VALIDATION",
+        `Patch hunk #${i + 1} matched ${count} locations in "${path}".`,
+        "Include more surrounding context lines in 'search' so the match is unique.",
+      );
+    }
+
+    current = current.slice(0, first) + replacement + current.slice(first + needle.length);
+  }
+
+  const finalContent = preserveCrlf ? current.replace(/\n/g, "\r\n") : current;
+  const finalBytes = Buffer.byteLength(finalContent, "utf8");
+  if (finalBytes > LIMITS.COMMIT_MAX_FILE_BYTES) {
+    throw new ToolError(
+      "BUDGET_EXCEEDED",
+      `"${path}" after patching is ${finalBytes} bytes, over the ${LIMITS.COMMIT_MAX_FILE_BYTES}-byte limit.`,
+      "Split large files or keep generated assets out of git.",
+    );
+  }
+  return finalContent;
+}
+
 export function validateCommitFiles(files: readonly CommitFile[]): string[] {
   const warnings: string[] = [];
 
@@ -57,22 +127,35 @@ export function validateCommitFiles(files: readonly CommitFile[]): string[] {
       "Split the change into several commits on the same branch.");
   }
 
-  const seen = new Map<string, number>();
+  const seen = new Map<string, "upsert" | "patch" | "delete">();
+  const secretCandidates: Array<{ path: string; content?: string }> = [];
   let total = 0;
 
   for (const f of files) {
     const p = assertPathAllowed(f.path, { forWrite: true });
+    const op = f.operation ?? "upsert";
     const prev = seen.get(p);
+
     if (prev !== undefined) {
+      if (prev === "patch" || op === "patch") {
+        throw new ToolError(
+          "VALIDATION",
+          `Duplicate path "${p}" cannot be combined with operation:"patch".`,
+          "Combine all hunks for the same file into a single entry's patches array.",
+        );
+      }
       warnings.push(`"${p}" appears more than once; the last entry wins and the earlier one was discarded.`);
     }
-    seen.set(p, 1);
+    seen.set(p, op);
 
-    const op = f.operation ?? "upsert";
     if (op === "upsert") {
+      if (f.patches !== undefined) {
+        throw new ToolError("VALIDATION", `"${f.path}" cannot supply 'patches' with operation:"upsert".`,
+          'Set operation:"patch" when supplying patches, or omit patches.');
+      }
       if (typeof f.content !== "string") {
         throw new ToolError("VALIDATION", `"${f.path}" has no content.`,
-          'Supply `content` for an upsert, or set operation:"delete".');
+          'Supply `content` for an upsert, or set operation:"delete" / "patch".');
       }
       const bytes = f.encoding === "base64"
         ? Math.floor((f.content.length * 3) / 4)
@@ -83,6 +166,44 @@ export function validateCommitFiles(files: readonly CommitFile[]): string[] {
           "Large assets belong in object storage, not in a generated commit.");
       }
       total += bytes;
+      if (f.encoding !== "base64") {
+        secretCandidates.push({ path: f.path, content: f.content });
+      }
+    } else if (op === "patch") {
+      if (typeof f.content === "string") {
+        throw new ToolError(
+          "VALIDATION",
+          `"${f.path}" cannot supply both 'content' and operation:"patch".`,
+          'Omit content when using operation:"patch" and supply patches instead.',
+        );
+      }
+      if (f.encoding === "base64") {
+        throw new ToolError(
+          "VALIDATION",
+          `Binary/base64 files cannot use operation:"patch" ("${f.path}").`,
+          'Use operation:"upsert" with encoding:"base64".',
+        );
+      }
+      if (!Array.isArray(f.patches) || f.patches.length === 0 || f.patches.length > 20) {
+        throw new ToolError(
+          "VALIDATION",
+          `"${f.path}" with operation:"patch" requires 1 to 20 non-empty patches.`,
+          "Provide patches: [{ search, replace }].",
+        );
+      }
+      for (let i = 0; i < f.patches.length; i++) {
+        const h = f.patches[i]!;
+        if (!h.search || typeof h.search !== "string" || typeof h.replace !== "string") {
+          throw new ToolError(
+            "VALIDATION",
+            `Patch hunk #${i + 1} on "${f.path}" must have a non-empty 'search' string and a 'replace' string.`,
+          );
+        }
+        total += Buffer.byteLength(h.replace, "utf8");
+        secretCandidates.push({ path: f.path, content: h.replace });
+      }
+    } else if (f.patches !== undefined) {
+      throw new ToolError("VALIDATION", `"${f.path}" cannot supply 'patches' with operation:"delete".`);
     }
   }
 
@@ -93,8 +214,7 @@ export function validateCommitFiles(files: readonly CommitFile[]): string[] {
   }
 
   // Content secret-scan refuses the WHOLE commit — a partial write would be worse.
-  assertNoSecrets(files.filter((f) => (f.operation ?? "upsert") === "upsert" && f.encoding !== "base64")
-    .map((f) => ({ path: f.path, content: f.content })));
+  assertNoSecrets(secretCandidates);
 
   return warnings;
 }
@@ -121,6 +241,66 @@ export function aiWorkspaceWarnings(files: readonly CommitFile[], aiName: string
   return out;
 }
 
+async function fetchFileTextForPatch(
+  gh: GH,
+  target: RepoRef,
+  path: string,
+  headSha: string,
+  branch: string,
+): Promise<string> {
+  const { owner, repo } = target;
+  const res = await gh.rest.repos.getContent({ owner, repo, path, ref: headSha }).catch((e) => {
+    if (httpStatus(e) === 404) {
+      throw new ToolError(
+        "NOT_FOUND",
+        `Cannot patch missing file "${path}" on branch "${branch}".`,
+        'Use operation:"upsert" to create a new file.',
+      );
+    }
+    throw toToolError(e, `reading "${path}" for patch`);
+  });
+
+  const data = res.data as unknown;
+  if (Array.isArray(data)) {
+    throw new ToolError("VALIDATION", `"${path}" is a directory, not a file.`);
+  }
+  const file = data as { type?: string; sha?: string; size?: number; content?: string; encoding?: string };
+  if (file.type !== "file") {
+    throw new ToolError("VALIDATION", `"${path}" has unsupported entry type "${file.type}".`);
+  }
+  if ((file.size ?? 0) > LIMITS.COMMIT_MAX_FILE_BYTES) {
+    throw new ToolError(
+      "VALIDATION",
+      `"${path}" is ${file.size} bytes, exceeding the ${LIMITS.COMMIT_MAX_FILE_BYTES}-byte patch limit.`,
+    );
+  }
+
+  let buf: Buffer;
+  if (file.content && file.encoding === "base64") {
+    buf = Buffer.from(file.content, "base64");
+  } else if (file.sha) {
+    const blob = await gh.rest.git.getBlob({ owner, repo, file_sha: file.sha });
+    buf = Buffer.from(blob.data.content, "base64");
+  } else {
+    throw new ToolError("UPSTREAM_ERROR", `Could not read content of "${path}" for patching.`);
+  }
+
+  if (buf.byteLength > LIMITS.COMMIT_MAX_FILE_BYTES) {
+    throw new ToolError(
+      "VALIDATION",
+      `"${path}" is ${buf.byteLength} bytes, exceeding the ${LIMITS.COMMIT_MAX_FILE_BYTES}-byte patch limit.`,
+    );
+  }
+  if (looksBinary(path, buf)) {
+    throw new ToolError(
+      "VALIDATION",
+      `Cannot patch binary file "${path}".`,
+      'Use operation:"upsert" with encoding:"base64" instead.',
+    );
+  }
+  return buf.toString("utf8");
+}
+
 export async function commitMultipleFiles(
   gh: GH,
   args: {
@@ -142,7 +322,7 @@ export async function commitMultipleFiles(
     warnings.push(...aiWorkspaceWarnings(args.files, opts.aiName, opts.workspaceRoot));
   }
 
-  // De-duplicate, last-wins, before any network work.
+  // De-duplicate (last-wins for upsert/delete; patches were guaranteed unique above).
   const byPath = new Map<string, CommitFile>();
   for (const f of args.files) byPath.set(assertPathAllowed(f.path, { forWrite: true }), f);
   const files = [...byPath.entries()].map(([path, f]) => ({ ...f, path }));
@@ -173,8 +353,44 @@ export async function commitMultipleFiles(
     const baseTreeSha = base.data.tree?.sha;
     assertBaseTree(baseTreeSha);
 
-    // 2. Blobs, in parallel.
-    const upserts = files.filter((f) => (f.operation ?? "upsert") === "upsert");
+    // 2. Resolve any `operation: "patch"` files against `head` BEFORE creating blobs.
+    const patchEntries = files.filter((f) => f.operation === "patch");
+    const patchedByPath = new Map<string, CommitFile>();
+
+    if (patchEntries.length > 0) {
+      const settledPatches = await pMap(patchEntries, async (f) => {
+        const original = await fetchFileTextForPatch(gh, target, f.path, head, branch);
+        const updated = applyPatches(original, f.patches!, f.path, branch);
+        return { path: f.path, content: updated, mode: f.mode ?? ("100644" as const) };
+      }, 6);
+
+      const resolvedPatches: Array<{ path: string; content: string; mode: "100644" | "100755" }> = [];
+      for (const r of settledPatches) {
+        if (r.status === "rejected") {
+          if (r.reason instanceof ToolError) throw r.reason;
+          throw toToolError(r.reason, "applying patch");
+        }
+        resolvedPatches.push(r.value);
+      }
+
+      // Scan full reconstructed file contents in case a secret was assembled across a hunk boundary.
+      assertNoSecrets(resolvedPatches.map((r) => ({ path: r.path, content: r.content })));
+
+      for (const r of resolvedPatches) {
+        patchedByPath.set(r.path, {
+          path: r.path,
+          content: r.content,
+          operation: "upsert",
+          encoding: "utf-8",
+          mode: r.mode,
+        });
+      }
+    }
+
+    // 3. Blobs, in parallel.
+    const upserts = files
+      .filter((f) => (f.operation ?? "upsert") !== "delete")
+      .map((f) => (f.operation === "patch" ? patchedByPath.get(f.path)! : f));
     const deletes = files.filter((f) => f.operation === "delete");
 
     const blobResults = await pMap(upserts, async (f) => {
@@ -183,17 +399,17 @@ export async function commitMultipleFiles(
         content: f.content ?? "",
         encoding: f.encoding === "base64" ? "base64" : "utf-8",
       });
-      return { path: f.path, sha: data.sha, mode: f.mode ?? ("100644" as const) };
+      return { path: f.path, sha: data.sha, mode: f.mode ?? ("100644" as const), bytes: Buffer.byteLength(f.content ?? "", "utf8") };
     }, 6);
 
-    const blobs: Array<{ path: string; sha: string; mode: "100644" | "100755" }> = [];
+    const blobs: Array<{ path: string; sha: string; mode: "100644" | "100755"; bytes: number }> = [];
     for (let i = 0; i < blobResults.length; i++) {
       const r = blobResults[i]!;
       if (r.status === "rejected") throw toToolError(r.reason, `uploading blob for "${upserts[i]!.path}"`);
-      blobs.push(r.value as { path: string; sha: string; mode: "100644" | "100755" });
+      blobs.push(r.value);
     }
 
-    // 3. No-op detection: an empty commit triggers a pointless build and burns a
+    // 4. No-op detection: an empty commit triggers a pointless build and burns a
     //    self-heal attempt on a change that did nothing.
     if (deletes.length === 0 && (await isNoOp(gh, target, baseTreeSha, blobs))) {
       return {
@@ -207,7 +423,7 @@ export async function commitMultipleFiles(
       };
     }
 
-    // 4. Tree. `sha: null` is the delete mechanism and must be null, not omitted.
+    // 5. Tree. `sha: null` is the delete mechanism and must be null, not omitted.
     const tree = [
       ...blobs.map((b) => ({ path: b.path, mode: b.mode, type: "blob" as const, sha: b.sha })),
       ...deletes.map((f) => ({
@@ -216,24 +432,22 @@ export async function commitMultipleFiles(
       })),
     ];
 
-    // `sha: null` is how the Git Data API deletes a path. Octokit's generated
-    // types omit the null branch, so the array is widened here rather than
-    // dropping the delete capability.
     const newTree = await gh.rest.git.createTree({
       owner, repo, base_tree: baseTreeSha,
       tree: tree as unknown as Array<{ path: string; mode: "100644"; type: "blob"; sha: string }>,
     });
 
-    // 5. Commit.
+    // 6. Commit.
     const commit = await gh.rest.git.createCommit({
       owner, repo, message: args.message, tree: newTree.data.sha, parents: [head],
     });
 
-    // 6. Move the ref. Nothing above this line is observable.
+    // 7. Move the ref. Nothing above this line is observable.
     await gh.rest.git.updateRef({
       owner, repo, ref: `heads/${branch}`, sha: commit.data.sha, force: false,
     });
 
+    const blobBytes = new Map(blobs.map((b) => [b.path, b.bytes]));
     const vercelConnected = opts.vercelConnected ?? resolveRuntimeConfig().capabilities.vercelConnected;
     return {
       branch,
@@ -244,7 +458,7 @@ export async function commitMultipleFiles(
       files_written: files.map((f) => ({
         path: f.path,
         operation: f.operation ?? "upsert",
-        bytes: f.content ? Buffer.byteLength(f.content, "utf8") : undefined,
+        bytes: f.operation === "delete" ? undefined : blobBytes.get(f.path),
       })),
       warnings: warnings.length ? warnings : undefined,
       next_step: vercelConnected
@@ -256,8 +470,6 @@ export async function commitMultipleFiles(
   try {
     return await attempt(false);
   } catch (e) {
-    // Non-fast-forward: the branch moved between step 0 and step 6. Blob SHAs are
-    // content-addressed, so re-running is cheap.
     const status = httpStatus(e);
     const msg = e instanceof Error ? e.message : "";
     if (status === 422 && /fast forward|not a fast/i.test(msg)) {

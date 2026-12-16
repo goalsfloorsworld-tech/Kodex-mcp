@@ -114,8 +114,10 @@ export const testSqlQueryTool = {
         /* a hint is a nicety, not a requirement */
       }
 
+      const prevEntries = ctx.ledger.entries.length;
       const { statements, abortedAfter } = await runStatements(ctx, args, identifiers);
-      const persistWarnings = await persistSession(gh, target, ctx);
+      const persistWarnings =
+        ctx.ledger.entries.length > prevEntries ? await persistSession(gh, target, ctx) : [];
 
       const recorded = ctx.ledger.entries.filter((e) => e.ok).length;
       const anyError = statements.some((s) => s.status === "error");

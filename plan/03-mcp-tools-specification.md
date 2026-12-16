@@ -1,13 +1,14 @@
 # 03 — MCP Tools Specification
 
-**Up to 14 tools. Target: < 3,500 tokens of combined schema.** (The official GitHub MCP ships 80+ tools / 15–40k tokens before any work is done. Keeping the tool list small *is* the feature.)
+**Up to 19 tools (18 by default). Target: < 4,500 tokens of combined schema.** (The official GitHub MCP ships 80+ tools / 15–40k tokens before any work is done. Keeping the tool list small *is* the feature.)
 
 `tools/list` is **dynamically filtered per request** via `RuntimeConfig` (`lib/config/runtime.ts`):
-- **GitHub tools (8)** (`list_repos`, `create_repo`, `scan_repo_structure`, `read_files_batch`, `search_code`, `create_branch`, `commit_multiple_files`, `create_or_merge_pr`) are exposed only when `GITHUB_TOKEN` is set. Target repo is resolved per call (`args.repo` → `GITHUB_REPO` fallback → auto-select if 1 pushable repo).
-- **Vercel tools (2)** (`get_preview_deployment`, `get_build_logs`) are exposed only when `KODEX_VERCEL_TOKEN` is set, and auto-match the repo's linked Vercel project (`GET /v9/projects`).
+- **GitHub tools (10)** (`list_repos`, `create_repo`, `scan_repo_structure`, `read_files_batch`, `search_code`, `create_branch`, `commit_multiple_files`, `create_or_merge_pr`, `read_ai_handoffs`, `get_ci_checks`) are exposed only when `GITHUB_TOKEN` is set. Target repo is resolved per call (`args.repo` → `GITHUB_REPO` fallback → auto-select if 1 pushable repo).
+- **Merge gate tool (1)** (`merge_pr`, `destructiveHint: true`) is exposed **only** when `GITHUB_TOKEN` is set AND `ALLOW_MERGE=true` (never merges directly; mints a 10m `/merge` approval link behind `DASHBOARD_PASSWORD`).
+- **Vercel tools (4)** (`get_preview_deployment`, `get_build_logs`, `inspect_preview_url`, `get_runtime_logs`) are exposed only when `KODEX_VERCEL_TOKEN` is set, and auto-match the repo's linked Vercel project (`GET /v9/projects`).
 - **DB sandbox tools (3)** are exposed when `GITHUB_TOKEN` or `STAGING_DB_URL` is configured, with all caches and `kodex/sessions` ledgers strictly isolated per `owner/repo`.
 - **`get_setup_status` (1)** is always exposed.
-- **`SERVER_INSTRUCTIONS`** omits Vercel workflow guidance when Vercel is disconnected.
+- **`SERVER_INSTRUCTIONS`** omits Vercel workflow guidance when Vercel is disconnected, and teaches `operation: "patch"`, `read_ai_handoffs`, verification (`inspect_preview_url`, `get_ci_checks`, `get_runtime_logs`), and `/merge` gating.
 
 ---
 
@@ -341,7 +342,9 @@ z.object({
     path: z.string().describe("Repo-relative path. Parent dirs are created automatically."),
     content: z.string().optional()
       .describe("Full new file content. Omit when operation is 'delete'. This is a FULL REPLACE, not a patch."),
-    operation: z.enum(["upsert", "delete"]).default("upsert"),
+    operation: z.enum(["upsert", "patch", "delete"]).default("upsert"),
+    patches: z.array(z.object({ search: z.string().min(1), replace: z.string() })).min(1).max(20).optional()
+      .describe("Exact sequential search/replace hunks for operation:'patch'. Fails on 0 or >1 matches."),
     encoding: z.enum(["utf-8", "base64"]).default("utf-8")
       .describe("Use base64 only for binary files."),
     mode: z.enum(["100644", "100755"]).default("100644")
@@ -394,10 +397,9 @@ The `next_step` string is deliberate: it chains the workflow without the model h
 
 ---
 
-## 6. `create_or_merge_pr`
+## 6. `create_or_merge_pr` & `merge_pr`
 
-**Purpose.** Open the PR for human review, update its body, or (only if explicitly enabled) merge it.
-**When to call.** `create` after a `READY` preview. `merge` only after the human says so.
+**Purpose.** `create_or_merge_pr` (`destructiveHint: false`) opens, updates, or reads a pull request (`action: "create" | "update" | "get"`). Merging is isolated into **`merge_pr`** (`destructiveHint: true`), which is hidden unless `ALLOW_MERGE=true` and **never** calls GitHub `pulls.merge()` from the AI call: instead it runs CI + Vercel `READY` readiness gates and returns a 10-minute HMAC challenge link to `/merge` behind `DASHBOARD_PASSWORD`, where the human confirms the merge with 1 click (verified against `sha: challenge.head_sha`).
 
 ### Input
 ```ts
@@ -827,10 +829,10 @@ Advertising `policy` explicitly is a token saver and a safety feature: the model
                        │                 └── ERROR ──→ get_build_logs ──→ read_files_batch
                        └──────────────────────────────── commit_multiple_files →──┘
                                                           (max 3 automatic attempts)
-  HANDOFF       commit_multiple_files(ai/<ai_name>/handoff.md)   ← rewrite in place
+  HANDOFF       commit_multiple_files(ai/<ai_name>/handoff.md)   ← rewrite in place (read via read_ai_handoffs)
                        │
-  SHIP          create_or_merge_pr(create) ──→ [human approves] ──→ (merge)
-                                              ──→ human runs migration.sql in Supabase
+  SHIP          create_or_merge_pr(create) ──→ (optional) merge_pr ──→ human clicks /merge (DASHBOARD_PASSWORD)
+                                                                      ──→ human runs migration.sql in Supabase
 ```
 
 ---
@@ -920,20 +922,4 @@ https://storefront-git-claude-add-billing-acme.vercel.app — green, 2 builds
 
 ## 15. Schema token budget (asserted by a test)
 
-| Tool | Est. tokens (name + description + schema) |
-|---|---|
-| `scan_repo_structure` | 210 |
-| `read_files_batch` | 240 |
-| `search_code` | 190 |
-| `create_branch` | 180 |
-| `commit_multiple_files` | 330 |
-| `create_or_merge_pr` | 260 |
-| `get_preview_deployment` | 180 |
-| `get_build_logs` | 150 |
-| `inspect_db_schema` | 220 |
-| `test_sql_query` | 300 |
-| `generate_migration_file` | 270 |
-| `get_setup_status` | 90 |
-| **Total** | **≈ 2,700** (incl. the `ai_name` arguments) |
-
-`tests/schema-budget.test.ts` serialises the registered tool list and fails the build if it exceeds **3,000** tokens (approximated at 4 chars/token). This keeps future contributors honest — the constraint is the product.
+`tests/schema-budget.test.ts` serialises all 19 registered tools in `ALL_TOOLS` and fails the build if the combined schema exceeds **4,500** tokens (approximated at 4 chars/token). Additional Phase 1–3 tools (`read_ai_handoffs`, `get_ci_checks`, `inspect_preview_url`, `get_runtime_logs`, `merge_pr`) are dynamically filtered by `getActiveTools(config)` so unused integrations consume zero tokens.

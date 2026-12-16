@@ -48,6 +48,39 @@ export function __resetVercelCacheForTests(): void {
  * in one place. Forgetting it on a team-owned project produces a 404 that reads
  * like a wrong project id and costs an hour.
  */
+async function throwIfVercelError(res: Response): Promise<void> {
+  if (res.status === 401) {
+    throw new ToolError("NOT_CONFIGURED", "Vercel rejected the token (401).",
+      "Regenerate KODEX_VERCEL_TOKEN at Vercel -> Account Settings -> Tokens.");
+  }
+  if (res.status === 403) {
+    throw new ToolError("NOT_CONFIGURED", "Vercel returned 403 for this resource.",
+      "The token has no access to this project or team. Check KODEX_VERCEL_TEAM_ID.");
+  }
+  if (res.status === 404) {
+    throw new ToolError("NOT_FOUND", "Vercel resource not found (404).",
+      "Check the Vercel project / deployment id, and set KODEX_VERCEL_TEAM_ID if the project belongs to a team.");
+  }
+  if (res.status === 429) {
+    const retry = res.headers.get("retry-after") ?? "60";
+    throw new ToolError("RATE_LIMITED", "Vercel rate limit reached.", `Retry after ${retry}s.`);
+  }
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new ToolError("UPSTREAM_ERROR", `Vercel ${res.status}: ${body.slice(0, 400)}`,
+      "Transient; retry once.");
+  }
+}
+
+function buildVercelUrl(path: string, query?: Record<string, string | number | undefined>): URL {
+  const url = new URL(path, BASE);
+  for (const [k, v] of Object.entries(query ?? {})) {
+    if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
+  }
+  if (env.KODEX_VERCEL_TEAM_ID) url.searchParams.set("teamId", env.KODEX_VERCEL_TEAM_ID);
+  return url;
+}
+
 export async function vercelFetch<T>(
   path: string,
   init: {
@@ -58,12 +91,7 @@ export async function vercelFetch<T>(
   } = {},
 ): Promise<T> {
   const token = requireVercel();
-  const url = new URL(path, BASE);
-
-  for (const [k, v] of Object.entries(init.query ?? {})) {
-    if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
-  }
-  if (env.KODEX_VERCEL_TEAM_ID) url.searchParams.set("teamId", env.KODEX_VERCEL_TEAM_ID);
+  const url = buildVercelUrl(path, init.query);
 
   const deadline = init.deadline ?? Date.now() + 20_000;
   const ctl = new AbortController();
@@ -77,27 +105,7 @@ export async function vercelFetch<T>(
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
     });
 
-    if (res.status === 401) {
-      throw new ToolError("NOT_CONFIGURED", "Vercel rejected the token (401).",
-        "Regenerate KODEX_VERCEL_TOKEN at Vercel -> Account Settings -> Tokens.");
-    }
-    if (res.status === 403) {
-      throw new ToolError("NOT_CONFIGURED", "Vercel returned 403 for this resource.",
-        "The token has no access to this project or team. Check KODEX_VERCEL_TEAM_ID.");
-    }
-    if (res.status === 404) {
-      throw new ToolError("NOT_FOUND", "Vercel resource not found (404).",
-        "Check the Vercel project / deployment id, and set KODEX_VERCEL_TEAM_ID if the project belongs to a team.");
-    }
-    if (res.status === 429) {
-      const retry = res.headers.get("retry-after") ?? "60";
-      throw new ToolError("RATE_LIMITED", "Vercel rate limit reached.", `Retry after ${retry}s.`);
-    }
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      throw new ToolError("UPSTREAM_ERROR", `Vercel ${res.status}: ${body.slice(0, 400)}`,
-        "Transient; retry once.");
-    }
+    await throwIfVercelError(res);
 
     const text = await res.text();
     if (!text) return {} as T;
@@ -110,6 +118,130 @@ export async function vercelFetch<T>(
       return rows as unknown as T;
     }
     return JSON.parse(text) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Bounded NDJSON stream reader for open-ended Vercel endpoints like `/runtime-logs`.
+ * Aborts cleanly on `captureMs`, `maxRows`, or `maxBytes` so it never hangs serverless execution.
+ */
+export async function vercelStreamFetch(
+  path: string,
+  init: {
+    query?: Record<string, string | number | undefined>;
+    captureMs?: number;
+    maxRows?: number;
+    maxBytes?: number;
+  } = {},
+): Promise<{ rows: Array<Record<string, unknown>>; truncated: boolean; timedOut: boolean }> {
+  const token = requireVercel();
+  const url = buildVercelUrl(path, init.query);
+  const captureMs = Math.min(10_000, Math.max(100, init.captureMs ?? 3_000));
+  const maxRows = Math.min(500, Math.max(1, init.maxRows ?? 100));
+  const maxBytes = Math.min(2_097_152, Math.max(4_096, init.maxBytes ?? 524_288));
+
+  const ctl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctl.abort();
+  }, captureMs);
+
+  const rows: Array<Record<string, unknown>> = [];
+  let truncated = false;
+  let bytesRead = 0;
+
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      signal: ctl.signal,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/stream+json, application/x-ndjson, application/json",
+      },
+    });
+
+    await throwIfVercelError(res);
+
+    const pushLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          rows.push(parsed as Record<string, unknown>);
+        }
+      } catch {
+        // Ignore malformed or partial NDJSON lines on stream cutoff.
+      }
+    };
+
+    if (!res.body) {
+      const text = await res.text();
+      for (const line of text.split(/\r?\n/)) {
+        pushLine(line);
+        if (rows.length >= maxRows) {
+          truncated = true;
+          break;
+        }
+      }
+      return { rows, truncated, timedOut };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: false });
+    let buffer = "";
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          bytesRead += value.byteLength;
+          buffer += decoder.decode(value, { stream: true });
+
+          let nlIdx = buffer.indexOf("\n");
+          while (nlIdx !== -1) {
+            const line = buffer.slice(0, nlIdx);
+            buffer = buffer.slice(nlIdx + 1);
+            pushLine(line);
+            if (rows.length >= maxRows) {
+              truncated = true;
+              ctl.abort();
+              break;
+            }
+            nlIdx = buffer.indexOf("\n");
+          }
+
+          if (rows.length >= maxRows) break;
+          if (bytesRead >= maxBytes) {
+            truncated = true;
+            ctl.abort();
+            break;
+          }
+        }
+      }
+    } catch (e) {
+      // Expected AbortError when captureMs timer, maxRows, or maxBytes stops the stream.
+      const isAbort = ctl.signal.aborted || (e instanceof Error && e.name === "AbortError");
+      if (!isAbort) throw e;
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
+
+    // Only parse a complete trailing line if the stream finished naturally (not aborted mid-chunk).
+    if (!ctl.signal.aborted && buffer.trim() && rows.length < maxRows) {
+      pushLine(buffer);
+    }
+
+    return { rows, truncated, timedOut };
+  } catch (e) {
+    if (timedOut || (ctl.signal.aborted && rows.length >= 0)) {
+      return { rows, truncated, timedOut: true };
+    }
+    throw e;
   } finally {
     clearTimeout(timer);
   }

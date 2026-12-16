@@ -11,6 +11,7 @@ const TERMINAL = new Set<ReadyState>(["READY", "ERROR", "CANCELED", "BLOCKED"]);
 export type VercelDeployment = {
   uid?: string;
   id?: string;
+  projectId?: string;
   name?: string;
   url?: string | null;
   created?: number;
@@ -42,12 +43,14 @@ export function slugifyBranch(branch: string): string {
     .replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 63);
 }
 
-async function resolveProjectForCall(
+export async function resolveProjectForCall(
   opts: { repo?: string; projectId?: string },
   deadline: number,
 ): Promise<string> {
   if (opts.projectId?.trim()) return opts.projectId.trim();
   if (opts.repo?.trim()) return resolveVercelProjectId(opts.repo.trim(), undefined, deadline);
+  if (env.GITHUB_REPO) return resolveVercelProjectId(env.GITHUB_REPO, undefined, deadline);
+  if (env.KODEX_VERCEL_PROJECT_ID) return env.KODEX_VERCEL_PROJECT_ID;
   if (env.GITHUB_TOKEN) {
     const target = await resolveTargetRepo(undefined);
     return resolveVercelProjectId(target.fullName, undefined, deadline);

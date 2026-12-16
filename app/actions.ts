@@ -39,6 +39,7 @@ export async function unlockDashboard(
     maxAge: 60 * 60 * 8,
   });
   revalidatePath("/");
+  revalidatePath("/merge");
   return { ok: true };
 }
 
@@ -46,6 +47,7 @@ export async function lockDashboard(): Promise<void> {
   const store = await cookies();
   store.delete(UI_COOKIE);
   revalidatePath("/");
+  revalidatePath("/merge");
 }
 
 export async function refreshDashboard(): Promise<void> {
