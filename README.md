@@ -82,7 +82,7 @@ Fork this repo and import it on Vercel, or use the deploy button once you have p
 ```
 https://vercel.com/new/clone?repository-url=https://github.com/<you>/kodex-mcp
   &project-name=kodex-mcp&repository-name=kodex-mcp
-  &env=DASHBOARD_PASSWORD,MCP_AUTH_SECRET,GITHUB_TOKEN,VERCEL_TOKEN
+  &env=DASHBOARD_PASSWORD,MCP_AUTH_SECRET,GITHUB_TOKEN,KODEX_VERCEL_TOKEN
 ```
 
 ### 2. Set the two separate passwords
@@ -110,9 +110,9 @@ GitHub → Settings → Developer settings → **Personal access tokens** → Ge
 
 ### 4. (Optional, independent) Create a Vercel token
 
-Vercel → Account Settings → **Tokens**, scoped to the team that owns your app projects. Kodex automatically matches each GitHub `owner/repo` to its linked Vercel project — no `VERCEL_PROJECT_ID` required (set `VERCEL_TEAM_ID` if projects live under a team).
+Vercel → Account Settings → **Tokens**, scoped to the team that owns your app projects. Kodex automatically matches each GitHub `owner/repo` to its linked Vercel project — set `KODEX_VERCEL_TOKEN` (prefixed with `KODEX_` so it never collides with Vercel's reserved system env vars) and `KODEX_VERCEL_TEAM_ID` if projects live under a team.
 
-Leave `VERCEL_TOKEN` blank and Kodex automatically hides the Vercel tools from `tools/list` — GitHub and database tools keep working cleanly without wasting context tokens.
+Leave `KODEX_VERCEL_TOKEN` blank and Kodex automatically hides the Vercel tools from `tools/list` — GitHub and database tools keep working cleanly without wasting context tokens.
 
 ### 5. Open your dashboard
 
@@ -242,7 +242,7 @@ If the secret leaks: change `MCP_AUTH_SECRET` in Vercel and redeploy (~60s), rev
 
 ## Environment variables
 
-See [`.env.example`](.env.example) for the annotated list. The core ones are `DASHBOARD_PASSWORD`, `MCP_AUTH_SECRET`, and `GITHUB_TOKEN` (with `VERCEL_TOKEN`, `GITHUB_REPO`, and `VERCEL_PROJECT_ID` optional). `tools/list` dynamically exposes only tools for integrations that are actually connected.
+See [`.env.example`](.env.example) for the annotated list. The core ones are `DASHBOARD_PASSWORD`, `MCP_AUTH_SECRET`, and `GITHUB_TOKEN` (with `KODEX_VERCEL_TOKEN`, `GITHUB_REPO`, and `KODEX_VERCEL_PROJECT_ID` optional). `tools/list` dynamically exposes only tools for integrations that are actually connected.
 
 Two worth knowing about:
 
@@ -257,7 +257,7 @@ Two worth knowing about:
 | Every call **401** | the server HAS a secret; your client sends the wrong one | compare the fingerprint on `/` with your client config |
 | Every call **503** | the server has NO `MCP_AUTH_SECRET` | add it in Vercel → Environment Variables → Redeploy. 503 is always a server problem. |
 | `PENDING_CREATION` forever | Vercel project not linked to the repo, or an `ignoreCommand` skipped the branch | dashboard check "Vercel project" |
-| `NOT_FOUND` on Vercel calls | team project with `VERCEL_TEAM_ID` unset | set it |
+| `NOT_FOUND` on Vercel calls | team project with `KODEX_VERCEL_TEAM_ID` unset | set it |
 | `inspect_db_schema` fails / `ENOENT … pglite.wasm` | WASM not traced into the function bundle | check `outputFileTracingIncludes` in `next.config.ts`; run the dashboard self-test |
 | Commits succeed, no deployment | "Automatic deployments from Git" is off | Vercel → Project → Settings → Git |
 | `PROTECTED_BRANCH` on a branch you expected to work | it matches a built-in pattern (`dev`, `staging`, `release/*`) | pick a different slug |

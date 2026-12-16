@@ -185,7 +185,7 @@ export async function runAllChecks(opts: { deep?: boolean } = {}): Promise<Check
     checks.push({
       id: "vercel_token", section: "config", label: "Vercel integration", level: "info",
       detail: "not connected — preview tools are hidden from tools/list; GitHub and database tools still work",
-      fix: "Optional. Add VERCEL_TOKEN to auto-match Vercel preview deployments across your repositories.",
+      fix: "Optional. Add KODEX_VERCEL_TOKEN to auto-match Vercel preview deployments across your repositories.",
     });
   } else if (deep) {
     try {
@@ -209,14 +209,14 @@ export async function runAllChecks(opts: { deep?: boolean } = {}): Promise<Check
         checks.push({
           id: "vercel_projects", section: "config", label: "Vercel auto-matching", level: "warn",
           detail: e instanceof Error ? e.message.slice(0, 120) : "could not list projects",
-          fix: "Check VERCEL_TEAM_ID if your projects belong to a Vercel team.",
+          fix: "Check KODEX_VERCEL_TEAM_ID if your projects belong to a Vercel team.",
         });
       }
     } catch (e) {
       checks.push({
         id: "vercel_token", section: "config", label: "Vercel token", level: "error",
         detail: e instanceof Error ? e.message.slice(0, 120) : "rejected",
-        fix: "Regenerate at Vercel → Account Settings → Tokens, and set VERCEL_TEAM_ID if the project belongs to a team.",
+        fix: "Regenerate at Vercel → Account Settings → Tokens, and set KODEX_VERCEL_TEAM_ID if the project belongs to a team.",
       });
     }
   } else {

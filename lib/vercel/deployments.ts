@@ -110,7 +110,7 @@ export async function failedDeploymentsOnBranch(
 }
 
 function withBypass(url: string): string {
-  const bypass = env.VERCEL_PROTECTION_BYPASS;
+  const bypass = env.KODEX_VERCEL_PROTECTION_BYPASS;
   if (!bypass) return url;
   const u = new URL(url);
   u.searchParams.set("x-vercel-protection-bypass", bypass);

@@ -185,7 +185,7 @@ export default async function Page() {
     hiddenNotes.push("GitHub tools hidden (set GITHUB_TOKEN to enable).");
   }
   if (!config.capabilities.vercelConnected) {
-    hiddenNotes.push("Vercel preview tools hidden (set VERCEL_TOKEN to enable).");
+    hiddenNotes.push("Vercel preview tools hidden (set KODEX_VERCEL_TOKEN to enable).");
   }
   if (!config.capabilities.dbToolsAvailable) {
     hiddenNotes.push("DB sandbox tools hidden (set GITHUB_TOKEN or STAGING_DB_URL to enable).");
@@ -237,7 +237,7 @@ export default async function Page() {
               </div>
               <div>
                 <span className="font-medium text-[var(--color-fg)]">3. Optional previews:</span> Vercel account token
-                → <Code>VERCEL_TOKEN</Code>
+                → <Code>KODEX_VERCEL_TOKEN</Code>
               </div>
             </div>
           </div>

@@ -121,7 +121,7 @@ export async function createRepo(
         "Ensure the Vercel GitHub App has access to this repository under Vercel -> Project Settings -> Git, or link it manually.";
     }
   } else if (args.link_vercel && !vercelConfigured()) {
-    vercelWarning = "VERCEL_TOKEN is not set, so Vercel project linking was skipped.";
+    vercelWarning = "KODEX_VERCEL_TOKEN is not set, so Vercel project linking was skipped.";
   }
 
   return {

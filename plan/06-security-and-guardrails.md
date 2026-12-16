@@ -415,7 +415,7 @@ GitHub → Settings → Developer settings → **Personal access tokens → Fine
 
 A **classic** PAT works but is discouraged: the narrowest classic scope is `repo`, which grants access to *every* repository you can see, plus org read. The dashboard detects a `ghp_` prefix and shows an amber row: *"Classic token detected — it has access to all your repos. A fine-grained token scoped to one repo is strongly recommended."*
 
-### 7.2 `VERCEL_TOKEN` (optional — only for preview tools)
+### 7.2 `KODEX_VERCEL_TOKEN` (optional — only for preview tools)
 
 Vercel → Account Settings → **Tokens** → Create.
 
@@ -429,13 +429,13 @@ Vercel → Account Settings → **Tokens** → Create.
 Mitigations, documented in the README:
 1. Scope the token to a team containing only the one project.
 2. Set the shortest workable expiry and rotate.
-3. Omit `VERCEL_TOKEN` entirely — Kodex degrades gracefully: the preview tools return `NOT_CONFIGURED` with a clear message, and GitHub + DB tools keep working. The user then checks the preview URL manually. This is a supported configuration, not a broken one.
+3. Omit `KODEX_VERCEL_TOKEN` entirely — Kodex degrades gracefully: preview tools are hidden from `tools/list`, and GitHub + DB tools keep working. The user then checks the preview URL manually. This is a supported configuration, not a broken one.
 
 ### 7.3 Scope summary
 
 ```
 GITHUB_TOKEN   : 1 repo · Contents RW · Metadata R · Pull requests RW        (3 permissions)
-VERCEL_TOKEN   : 1 team · read-only in practice, team-wide in principle      (optional)
+KODEX_VERCEL_TOKEN : 1 team · read-only in practice, team-wide in principle      (optional)
 STAGING_DB_URL : 1 throwaway database · non-superuser role recommended       (optional)
 MCP_AUTH_SECRET: 256-bit shared secret, rotatable in 60s                     (required)
 ```
@@ -572,6 +572,6 @@ Before you connect an AI client:
 If the secret leaks:
   1. Vercel -> Settings -> Environment Variables -> change MCP_AUTH_SECRET -> Redeploy   (~60s)
   2. GitHub -> Settings -> Developer settings -> revoke the fine-grained PAT
-  3. Vercel -> Account Settings -> Tokens -> revoke VERCEL_TOKEN
+  3. Vercel -> Account Settings -> Tokens -> revoke KODEX_VERCEL_TOKEN
   4. Review recent commits on your repo's preview/* branches and the PR list
 ```

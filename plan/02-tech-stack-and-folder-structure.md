@@ -478,9 +478,9 @@ No `tailwind.config.js` — v4 is CSS-first. One file, one theme block.
 | `MCP_AUTH_SECRET` | ✅ | `7f3a…` (64 hex) | `z.string().min(32)` | `verifyToken`. Generate: `openssl rand -hex 32`. |
 | `GITHUB_TOKEN` | ✅ | `github_pat_11A…` | `z.string().startsWith("github_pat_").or(z.string().startsWith("ghp_"))` | all GitHub tools |
 | `GITHUB_REPO` | ✅ | `acme/storefront` | `z.string().regex(/^[\w.-]+\/[\w.-]+$/)` | all GitHub tools |
-| `VERCEL_TOKEN` | ⬜ | `vercel_…` | `z.string().min(20).optional()` | preview tools |
-| `VERCEL_PROJECT_ID` | ⬜ | `prj_abc123` | `z.string().startsWith("prj_").optional()` | preview tools |
-| `VERCEL_TEAM_ID` | ⬜ | `team_xyz` | `z.string().startsWith("team_").optional()` | appended as `?teamId=` to every Vercel call |
+| `KODEX_VERCEL_TOKEN` | ⬜ | `vercel_…` | `z.string().min(20).optional()` | preview tools |
+| `KODEX_VERCEL_PROJECT_ID` | ⬜ | `prj_abc123` | `z.string().startsWith("prj_").optional()` | preview tools |
+| `KODEX_VERCEL_TEAM_ID` | ⬜ | `team_xyz` | `z.string().startsWith("team_").optional()` | appended as `?teamId=` to every Vercel call |
 | `STAGING_DB_URL` | ⬜ | `postgres://…` | `z.string().url().optional()` | DB **Mode B** |
 | `DEFAULT_BASE_BRANCH` | ⬜ | `main` | default `"main"` | `create_branch`, `create_or_merge_pr` |
 | `PROTECTED_BRANCHES` | ⬜ | `main,master,production,release/*` | CSV; **merged with**, never replaces, the built-in deny list | `guards/branches.ts` |
@@ -502,9 +502,9 @@ const Env = z.object({
   MCP_AUTH_SECRET: z.string().min(32, "Use at least 32 chars: openssl rand -hex 32"),
   GITHUB_TOKEN: z.string().min(20),
   GITHUB_REPO: z.string().regex(/^[\w.-]+\/[\w.-]+$/, "Expected owner/repo"),
-  VERCEL_TOKEN: z.string().min(20).optional(),
-  VERCEL_PROJECT_ID: z.string().optional(),
-  VERCEL_TEAM_ID: z.string().optional(),
+  KODEX_VERCEL_TOKEN: z.string().min(20).optional(),
+  KODEX_VERCEL_PROJECT_ID: z.string().optional(),
+  KODEX_VERCEL_TEAM_ID: z.string().optional(),
   STAGING_DB_URL: z.string().url().optional(),
   DEFAULT_BASE_BRANCH: z.string().default("main"),
   PROTECTED_BRANCHES: z.string().default(""),
@@ -537,7 +537,7 @@ export const env = new Proxy({} as z.infer<typeof Env>, {
 export function secretValues(): string[] {
   return [
     process.env.MCP_AUTH_SECRET, process.env.GITHUB_TOKEN,
-    process.env.VERCEL_TOKEN, process.env.STAGING_DB_URL,
+    process.env.KODEX_VERCEL_TOKEN, process.env.STAGING_DB_URL,
   ].filter((v): v is string => !!v && v.length >= 12);
 }
 ```
@@ -561,11 +561,11 @@ GITHUB_REPO=your-org/your-app
 
 # ─── Vercel preview tools (optional but recommended) ────────────────────────
 # Account Settings -> Tokens. Scope it to the team that owns the app project.
-VERCEL_TOKEN=
-# Your APP's project -> Settings -> General -> Project ID
-VERCEL_PROJECT_ID=
+KODEX_VERCEL_TOKEN=
+# Optional fallback Vercel Project ID
+KODEX_VERCEL_PROJECT_ID=
 # Only if the project lives under a team/org
-VERCEL_TEAM_ID=
+KODEX_VERCEL_TEAM_ID=
 
 # ─── Database sandbox ───────────────────────────────────────────────────────
 # Leave blank for Mode A (embedded PGlite, zero config).

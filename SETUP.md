@@ -13,16 +13,16 @@ You do **not** need every variable on day one. `kodex-mcp` dynamically enables t
 | `DASHBOARD_PASSWORD` | **Required** | Unlocks the web console at `/` | Min 8 chars. Completely separate from `MCP_AUTH_SECRET`. Never editable from UI. |
 | `MCP_AUTH_SECRET` | **Required** | Authenticates AI clients on `/api/mcp` (`Bearer` token) | Min 32 chars (`openssl rand -hex 32`). Without it, `/api/mcp` returns `503`. |
 | `GITHUB_TOKEN` | **Recommended** (Required for repo/code tools) | Exposes 8 GitHub tools + DB schema/ledger tools | Multi-repo capable. Fine-grained PAT (or classic PAT if using `create_repo`). |
-| `VERCEL_TOKEN` | **Optional** | Exposes `get_preview_deployment` + `get_build_logs` and auto-matches Vercel projects | Omit if you don't use Vercel previews — preview tools stay hidden from `tools/list`. |
-| `VERCEL_TEAM_ID` | **Optional** | Team-scoped Vercel API access | **Required if your Vercel projects belong to a Team** (otherwise Vercel returns 404). |
-| `VERCEL_PROTECTION_BYPASS` | **Optional** | Appends bypass query params to preview URLs | Only needed if Vercel Deployment Protection is enabled on your preview apps. |
+| `KODEX_VERCEL_TOKEN` | **Optional** | Exposes `get_preview_deployment` + `get_build_logs` and auto-matches Vercel projects | Omit if you don't use Vercel previews (`KODEX_`-prefixed to avoid Vercel system env collision). |
+| `KODEX_VERCEL_TEAM_ID` | **Optional** | Team-scoped Vercel API access | **Required if your Vercel projects belong to a Team** (otherwise Vercel returns 404). |
+| `KODEX_VERCEL_PROTECTION_BYPASS` | **Optional** | Appends bypass query params to preview URLs | Only needed if Vercel Deployment Protection is enabled on your preview apps. |
 | `GITHUB_REPO` | **Optional** | Default fallback `owner/name` when `repo` arg is omitted | Leave blank for pure multi-repo mode (`list_repos` → pass `repo`). |
-| `VERCEL_PROJECT_ID` | **Optional** | Fallback Vercel Project ID if auto-matching misses | Usually unnecessary because Kodex auto-matches `owner/repo` via Vercel `/v9/projects`. |
+| `KODEX_VERCEL_PROJECT_ID` | **Optional** | Fallback Vercel Project ID if auto-matching misses | Usually unnecessary because Kodex auto-matches `owner/repo` via Vercel `/v9/projects`. |
 | `STAGING_DB_URL` | **Optional** | Mode B: runs SQL sandbox against a real throwaway Postgres | Leave blank for Mode A (zero-config embedded PGlite WASM). **Never** use production DB URL. |
 | `ALLOW_MERGE` | **Optional** | Lets AI merge PRs via `create_or_merge_pr` | Default `false` (**recommended**: keep `false` so a human reviews & merges). |
 
 ### What tools appear for each setup?
-- **`GITHUB_TOKEN` + `VERCEL_TOKEN`** → **14 tools** (8 GitHub + 2 Vercel + 3 DB Sandbox + 1 `get_setup_status`)
+- **`GITHUB_TOKEN` + `KODEX_VERCEL_TOKEN`** → **14 tools** (8 GitHub + 2 Vercel + 3 DB Sandbox + 1 `get_setup_status`)
 - **`GITHUB_TOKEN` only** (no Vercel) → **12 tools** (Vercel tools completely hidden)
 - **`STAGING_DB_URL` only** (no GitHub, no Vercel) → **4 tools** (3 DB Sandbox + 1 `get_setup_status`)
 - **Minimal (`DASHBOARD_PASSWORD` + `MCP_AUTH_SECRET` only)** → **1 tool** (`get_setup_status`)
@@ -70,17 +70,17 @@ Go to **GitHub → Settings → Developer settings → Personal access tokens �
 
 ---
 
-## Step 3: (Optional) Create a Vercel Token (`VERCEL_TOKEN`)
+## Step 3: (Optional) Create a Vercel Token (`KODEX_VERCEL_TOKEN`)
 
 Skip this step if you only want GitHub + DB Sandbox tools.
 
 1. Go to **Vercel → Account Settings → Tokens → Create**.
 2. Set Scope to the **Team** (or Personal Account) that owns your target app projects.
-3. Copy the token → this is `VERCEL_TOKEN`.
+3. Copy the token → set it as **`KODEX_VERCEL_TOKEN`** (Vercel reserves `VERCEL_TOKEN` as a system variable, so Kodex uses the `KODEX_` prefix).
 4. If your apps live under a Vercel Team:
-   - Go to **Team Settings → General → Team ID** → copy it as `VERCEL_TEAM_ID`.
+   - Go to **Team Settings → General → Team ID** → copy it as `KODEX_VERCEL_TEAM_ID`.
 
-> **How auto-matching works:** You do **not** need `VERCEL_PROJECT_ID`. Whenever you pass `repo: "owner/app"` to `get_preview_deployment` or `get_build_logs`, Kodex queries `GET /v9/projects` and automatically matches the Vercel project linked to that GitHub repository.
+> **How auto-matching works:** You do **not** need `KODEX_VERCEL_PROJECT_ID`. Whenever you pass `repo: "owner/app"` to `get_preview_deployment` or `get_build_logs`, Kodex queries `GET /v9/projects` and automatically matches the Vercel project linked to that GitHub repository.
 
 ---
 
@@ -103,14 +103,14 @@ Add `STAGING_DB_URL` **only** if you want your preview deployments and SQL tests
 3. In **Environment Variables**, add:
    - **Required:** `DASHBOARD_PASSWORD`, `MCP_AUTH_SECRET`
    - **Core:** `GITHUB_TOKEN`
-   - **Optional:** `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `STAGING_DB_URL`, `ALLOW_MERGE=false`
+   - **Optional:** `KODEX_VERCEL_TOKEN`, `KODEX_VERCEL_TEAM_ID`, `STAGING_DB_URL`, `ALLOW_MERGE=false`
 4. Click **Deploy**.
    - **Wait ~60 seconds** for Next.js 16 + PGlite WASM tracing to complete.
 
 ### B. Run Locally (Development / Testing)
 ```bash
 cp .env.example .env.local
-# Fill DASHBOARD_PASSWORD, MCP_AUTH_SECRET, GITHUB_TOKEN (and optional VERCEL_TOKEN) in .env.local
+# Fill DASHBOARD_PASSWORD, MCP_AUTH_SECRET, GITHUB_TOKEN (and optional KODEX_VERCEL_TOKEN) in .env.local
 npm install
 npm run dev
 ```
@@ -164,5 +164,5 @@ curl -s -X POST https://<your-kodex>.vercel.app/api/mcp \
 4. **Cross-AI Handoff:** Each assistant writes a single rolling `ai/<ai_name>/handoff.md`. To switch from Claude to Gemini/Cursor, simply prompt: *"Read `ai/claude/handoff.md` in `owner/my-app` and continue."*
 5. **If a Secret Leaks:**
    - Rotate `MCP_AUTH_SECRET` or `DASHBOARD_PASSWORD` in Vercel → Redeploy.
-   - Revoke `GITHUB_TOKEN` / `VERCEL_TOKEN` immediately.
+   - Revoke `GITHUB_TOKEN` / `KODEX_VERCEL_TOKEN` immediately.
    - Audit recent commits on `<ai_name>/*` branches.

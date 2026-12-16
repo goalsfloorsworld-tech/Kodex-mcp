@@ -40,7 +40,7 @@ A **single-user, self-hosted** MCP server. One deployment = one person = one set
 
 ```
 GITHUB_TOKEN    : 1 repo · Contents RW · Metadata R · Pull requests RW   (3 permissions)
-VERCEL_TOKEN    : 1 team · read-only in practice, team-wide in principle (optional)
+KODEX_VERCEL_TOKEN    : 1 team · read-only in practice, team-wide in principle (optional)
 STAGING_DB_URL  : 1 throwaway database · non-superuser role recommended  (optional)
 MCP_AUTH_SECRET : 256-bit shared secret, rotatable in ~60 seconds        (required)
 ```
@@ -53,7 +53,7 @@ Do **not** grant the GitHub token: Workflows (it can edit CI, which runs with yo
 
 1. Vercel → Settings → Environment Variables → change `MCP_AUTH_SECRET` → Redeploy. **(~60s; this also invalidates every dashboard cookie.)**
 2. GitHub → Settings → Developer settings → revoke the fine-grained PAT.
-3. Vercel → Account Settings → Tokens → revoke `VERCEL_TOKEN`.
+3. Vercel → Account Settings → Tokens → revoke `KODEX_VERCEL_TOKEN`.
 4. Review recent commits on your prefixed branches and the open pull requests.
 
 ## Supported versions

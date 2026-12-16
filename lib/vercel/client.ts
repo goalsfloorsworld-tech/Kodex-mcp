@@ -20,16 +20,16 @@ type ProjectMapCache = {
 let projectMapCache: ProjectMapCache | null = null;
 
 export function vercelConfigured(): boolean {
-  return Boolean(env.VERCEL_TOKEN);
+  return Boolean(env.KODEX_VERCEL_TOKEN);
 }
 
 export function requireVercel(): string {
-  const token = env.VERCEL_TOKEN;
+  const token = env.KODEX_VERCEL_TOKEN;
   if (!token) {
     throw new ToolError(
       "NOT_CONFIGURED",
-      "VERCEL_TOKEN is not set, so preview tools are unavailable.",
-      "Add VERCEL_TOKEN in this server's environment variables and redeploy. GitHub and database tools keep working without it.",
+      "KODEX_VERCEL_TOKEN is not set, so preview tools are unavailable.",
+      "Add KODEX_VERCEL_TOKEN in this server's environment variables and redeploy. GitHub and database tools keep working without it.",
     );
   }
   return token;
@@ -63,7 +63,7 @@ export async function vercelFetch<T>(
   for (const [k, v] of Object.entries(init.query ?? {})) {
     if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
   }
-  if (env.VERCEL_TEAM_ID) url.searchParams.set("teamId", env.VERCEL_TEAM_ID);
+  if (env.KODEX_VERCEL_TEAM_ID) url.searchParams.set("teamId", env.KODEX_VERCEL_TEAM_ID);
 
   const deadline = init.deadline ?? Date.now() + 20_000;
   const ctl = new AbortController();
@@ -79,15 +79,15 @@ export async function vercelFetch<T>(
 
     if (res.status === 401) {
       throw new ToolError("NOT_CONFIGURED", "Vercel rejected the token (401).",
-        "Regenerate VERCEL_TOKEN at Vercel -> Account Settings -> Tokens.");
+        "Regenerate KODEX_VERCEL_TOKEN at Vercel -> Account Settings -> Tokens.");
     }
     if (res.status === 403) {
       throw new ToolError("NOT_CONFIGURED", "Vercel returned 403 for this resource.",
-        "The token has no access to this project or team. Check VERCEL_TEAM_ID.");
+        "The token has no access to this project or team. Check KODEX_VERCEL_TEAM_ID.");
     }
     if (res.status === 404) {
       throw new ToolError("NOT_FOUND", "Vercel resource not found (404).",
-        "Check the Vercel project / deployment id, and set VERCEL_TEAM_ID if the project belongs to a team.");
+        "Check the Vercel project / deployment id, and set KODEX_VERCEL_TEAM_ID if the project belongs to a team.");
     }
     if (res.status === 429) {
       const retry = res.headers.get("retry-after") ?? "60";
@@ -136,7 +136,7 @@ export async function getVercelRepoProjectMap(
   deadline?: number,
 ): Promise<Map<string, VercelProjectMatch>> {
   const token = requireVercel();
-  const teamId = env.VERCEL_TEAM_ID ?? "";
+  const teamId = env.KODEX_VERCEL_TEAM_ID ?? "";
   const now = Date.now();
 
   if (
@@ -178,7 +178,7 @@ export async function getVercelRepoProjectMap(
  * Resolve the Vercel project ID for a GitHub repo (`owner/name`):
  *   1. Explicit `explicitProjectId`
  *   2. Auto-matched linked project from `/v9/projects` (case-insensitive)
- *   3. Optional `VERCEL_PROJECT_ID` env fallback
+ *   3. Optional `KODEX_VERCEL_PROJECT_ID` env fallback
  */
 export async function resolveVercelProjectId(
   repo: string,
@@ -193,12 +193,12 @@ export async function resolveVercelProjectId(
     if (match) return match.id;
   }
 
-  if (env.VERCEL_PROJECT_ID) return env.VERCEL_PROJECT_ID;
+  if (env.KODEX_VERCEL_PROJECT_ID) return env.KODEX_VERCEL_PROJECT_ID;
 
   throw new ToolError(
     "NOT_FOUND",
     `No Vercel project is linked to "${repo}".`,
-    `Connect "${repo}" to a Vercel project in Vercel (or call create_repo with link_vercel: true, or set VERCEL_PROJECT_ID as a fallback).`,
+    `Connect "${repo}" to a Vercel project in Vercel (or call create_repo with link_vercel: true, or set KODEX_VERCEL_PROJECT_ID as a fallback).`,
   );
 }
 

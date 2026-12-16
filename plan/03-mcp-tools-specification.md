@@ -4,7 +4,7 @@
 
 `tools/list` is **dynamically filtered per request** via `RuntimeConfig` (`lib/config/runtime.ts`):
 - **GitHub tools (8)** (`list_repos`, `create_repo`, `scan_repo_structure`, `read_files_batch`, `search_code`, `create_branch`, `commit_multiple_files`, `create_or_merge_pr`) are exposed only when `GITHUB_TOKEN` is set. Target repo is resolved per call (`args.repo` → `GITHUB_REPO` fallback → auto-select if 1 pushable repo).
-- **Vercel tools (2)** (`get_preview_deployment`, `get_build_logs`) are exposed only when `VERCEL_TOKEN` is set, and auto-match the repo's linked Vercel project (`GET /v9/projects`).
+- **Vercel tools (2)** (`get_preview_deployment`, `get_build_logs`) are exposed only when `KODEX_VERCEL_TOKEN` is set, and auto-match the repo's linked Vercel project (`GET /v9/projects`).
 - **DB sandbox tools (3)** are exposed when `GITHUB_TOKEN` or `STAGING_DB_URL` is configured, with all caches and `kodex/sessions` ledgers strictly isolated per `owner/repo`.
 - **`get_setup_status` (1)** is always exposed.
 - **`SERVER_INSTRUCTIONS`** omits Vercel workflow guidance when Vercel is disconnected.
@@ -56,7 +56,7 @@ export function fail(code: ToolErrorCode, message: string, fix?: string) {
 
 | Code | Meaning | `fix` hint given to the model |
 |---|---|---|
-| `NOT_CONFIGURED` | Required env var missing | "Set VERCEL_TOKEN in your Vercel project env vars, then redeploy." |
+| `NOT_CONFIGURED` | Required env var missing | "Set KODEX_VERCEL_TOKEN in your Vercel project env vars, then redeploy." |
 | `PROTECTED_BRANCH` | Write attempted on a protected branch | "Call create_branch to make a preview/* branch, then retry the commit there." |
 | `BLOCKED_PATH` | Secret/binary/ignored path | "This path is blocked by policy and cannot be read. Do not retry." |
 | `NOT_FOUND` | Repo/file/branch/deployment missing | "Call scan_repo_structure to list real paths." |
@@ -456,7 +456,7 @@ z.object({
 ```
 
 ### Implementation
-`GET /v7/deployments?projectId={VERCEL_PROJECT_ID}&sha={commit_sha}&limit=5[&teamId=…]`
+`GET /v7/deployments?projectId={KODEX_VERCEL_PROJECT_ID}&sha={commit_sha}&limit=5[&teamId=…]`
 (or `&branch={branch}` when no SHA). Pick the newest by `created`.
 Then poll `GET /v13/deployments/{uid}` every 5 s (exponential 3→5→8→10 s, capped) until a terminal state or the `wait_seconds` budget, whichever comes first. Full strategy and the race conditions in `05-…md` §4.
 

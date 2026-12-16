@@ -94,8 +94,8 @@ Each is a `Promise.allSettled` entry with a 6-second timeout; a slow API degrade
 | 6 | Repo permissions | same response `.permissions` | `push: true` | `push:false` → "Read-only: commits will fail. Set Contents to **Read and write**." | — |
 | 7 | PR permission | `GET /repos/{o}/{r}/pulls?per_page=1` | 200 | 403 → "Add **Pull requests: Read and write**." | — |
 | 8 | Branch protection on `main` | `GET /repos/{o}/{r}/branches/{default}/protection` | 200 → "protected" | 404 → "Recommended: Settings → Rules → New ruleset → Require a pull request. Kodex already refuses to write to `main`; this makes it impossible." | — |
-| 9 | Vercel token | `GET /v2/user` | 200 | not set → "Preview tools disabled. GitHub and DB tools still work." (this is —‹, a supported state, not an error) | 403 → "Token lacks access. If the project is in a team, set `VERCEL_TEAM_ID`." |
-| 10 | Vercel project | `GET /v9/projects/{id}` | 200 | `link == null` → "Project is not connected to a Git repo; deployments will never be found." | 404 → "Wrong `VERCEL_PROJECT_ID`. Find it at Project → Settings → General → Project ID." |
+| 9 | Vercel token | `GET /v2/user` | 200 | not set → "Preview tools disabled. GitHub and DB tools still work." (this is —‹, a supported state, not an error) | 403 → "Token lacks access. If the project is in a team, set `KODEX_VERCEL_TEAM_ID`." |
+| 10 | Vercel project | `GET /v9/projects/{id}` | 200 | `link == null` → "Project is not connected to a Git repo; deployments will never be found." | 404 → "Wrong `KODEX_VERCEL_PROJECT_ID`. Find it at Project → Settings → General → Project ID." |
 | 11 | Project ↔ repo match | `project.link.repo` vs `GITHUB_REPO` | match | mismatch → "This Vercel project builds `{a}` but `GITHUB_REPO` is `{b}`. You will commit to one repo and watch the other." | — |
 | 12 | DB mode | env | resolved | — | — |
 | 13 | Schema source | repo tree probe | found, N files listed | nothing found → "No schema detected. The sandbox will start empty. Set `SCHEMA_SOURCE` if your schema lives elsewhere." | — |
@@ -274,19 +274,19 @@ https://vercel.com/new/clone
   &demo-title=Kodex%20MCP
   &demo-description=Self-hosted%20unified%20MCP%20server%20for%20GitHub%20%2B%20Vercel%20%2B%20database%20previews
   &demo-url=https%3A%2F%2Fkodex-mcp-demo.vercel.app
-  &env=DASHBOARD_PASSWORD,MCP_AUTH_SECRET,GITHUB_TOKEN,VERCEL_TOKEN
+  &env=DASHBOARD_PASSWORD,MCP_AUTH_SECRET,GITHUB_TOKEN,KODEX_VERCEL_TOKEN
   &envDescription=Kodex%20needs%20a%20shared%20secret%2C%20a%20GitHub%20fine-grained%20PAT%2C%20the%20repo%20to%20operate%20on%2C%20and%20(optionally)%20a%20Vercel%20token%20for%20preview%20builds
   &envLink=https%3A%2F%2Fgithub.com%2F<owner>%2Fkodex-mcp%23environment-variables
 ```
 
 Markdown badge for the README:
 ```markdown
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2F<owner>%2Fkodex-mcp&project-name=kodex-mcp&repository-name=kodex-mcp&env=DASHBOARD_PASSWORD,MCP_AUTH_SECRET,GITHUB_TOKEN,VERCEL_TOKEN&envDescription=Dashboard%20password%2C%20MCP%20bearer%20secret%2C%20GitHub%20PAT%2C%20and%20optional%20Vercel%20token&envLink=https%3A%2F%2Fgithub.com%2F<owner>%2Fkodex-mcp%23environment-variables)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2F<owner>%2Fkodex-mcp&project-name=kodex-mcp&repository-name=kodex-mcp&env=DASHBOARD_PASSWORD,MCP_AUTH_SECRET,GITHUB_TOKEN,KODEX_VERCEL_TOKEN&envDescription=Dashboard%20password%2C%20MCP%20bearer%20secret%2C%20GitHub%20PAT%2C%20and%20optional%20Vercel%20token&envLink=https%3A%2F%2Fgithub.com%2F<owner>%2Fkodex-mcp%23environment-variables)
 ```
 
 Notes:
-- `env` lists only the five that matter at deploy time. Optional ones (`VERCEL_TEAM_ID`, `STAGING_DB_URL`, `ALLOW_MERGE`, …) are added later from the dashboard's prompts — a 12-field form is where 1-click deploys go to die.
-- Vercel's clone flow marks every listed `env` as required, so `VERCEL_TOKEN`/`VERCEL_PROJECT_ID` are described as "leave blank to skip preview tools" in `envDescription` and the README. The code already handles them being empty.
+- `env` lists only the four that matter at deploy time. Optional ones (`KODEX_VERCEL_TEAM_ID`, `STAGING_DB_URL`, `ALLOW_MERGE`, …) can be added later.
+- Vercel's clone flow marks every listed `env` as required, so `KODEX_VERCEL_TOKEN`/`KODEX_VERCEL_PROJECT_ID` are prefixed with `KODEX_` (to avoid Vercel's reserved `VERCEL_*` system variables) and described as optional in `envDescription` and the README.
 - `envLink` points at the README anchor with the step-by-step for each value, including the exact GitHub PAT permission screenshots.
 
 ### 4.2 Post-deploy onboarding
@@ -408,7 +408,7 @@ The `plan/` directory itself ships in the repo. It is unusually good onboarding 
 | `PROTECTED_BRANCH` when you asked for `main` | by design | Kodex writes only to `<ai_name>/*` branches and opens a PR |
 | Two AIs overwriting each other | both using the same branch | they shouldn't — branches are namespaced per assistant. Check `get_setup_status` → `ai.name`; set `AI_NAME_OVERRIDE` if a client reports a useless `clientInfo.name` |
 | `PENDING_CREATION` forever | Vercel project not linked to the repo, or an `ignoreCommand` skipped the branch | dashboard check #10/#11 |
-| `NOT_FOUND` on Vercel calls | project is in a team, `VERCEL_TEAM_ID` unset | set it |
+| `NOT_FOUND` on Vercel calls | project is in a team, `KODEX_VERCEL_TEAM_ID` unset | set it |
 | `inspect_db_schema` throws | PGlite WASM not traced into the bundle | `outputFileTracingIncludes` in `next.config.ts`; run the dashboard self-test |
 | `ENOENT … pglite.wasm` | same | same |
 | Commits succeed, no deployment | "Automatic deployments from Git" off | Vercel → Project → Settings → Git |

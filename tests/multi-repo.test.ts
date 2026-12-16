@@ -43,7 +43,15 @@ beforeEach(() => {
   __resetGithubCacheForTests();
   __resetVercelCacheForTests();
   vi.restoreAllMocks();
-  for (const k of ["GITHUB_TOKEN", "GITHUB_REPO", "VERCEL_TOKEN", "VERCEL_PROJECT_ID", "VERCEL_TEAM_ID"]) {
+  for (const k of [
+    "GITHUB_TOKEN",
+    "GITHUB_REPO",
+    "KODEX_VERCEL_TOKEN",
+    "KODEX_VERCEL_PROJECT_ID",
+    "KODEX_VERCEL_TEAM_ID",
+    "VERCEL_TOKEN",
+    "VERCEL_PROJECT_ID",
+  ]) {
     delete process.env[k];
   }
 });
@@ -105,8 +113,18 @@ describe("multi-repo resolution (resolveTargetRepo)", () => {
 });
 
 describe("Vercel project auto-matching and cache invalidation", () => {
+  it("ignores Vercel system VERCEL_TOKEN / VERCEL_PROJECT_ID and uses KODEX_VERCEL_* only", async () => {
+    process.env.VERCEL_TOKEN = "system_reserved_token_1234567890";
+    process.env.VERCEL_PROJECT_ID = "prj_system_reserved";
+    const { resolveRuntimeConfig } = await import("@/lib/config/runtime");
+    const cfg = resolveRuntimeConfig();
+    expect(cfg.capabilities.vercelConnected).toBe(false);
+    expect(cfg.vercelToken).toBeUndefined();
+    expect(cfg.vercelProjectId).toBeUndefined();
+  });
+
   it("matches owner/repo case-insensitively and caches for 5 minutes", async () => {
-    process.env.VERCEL_TOKEN = "v_tok_12345678901234567890";
+    process.env.KODEX_VERCEL_TOKEN = "v_tok_12345678901234567890";
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -145,9 +163,9 @@ describe("Vercel project auto-matching and cache invalidation", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("falls back to VERCEL_PROJECT_ID only when no auto-matched project exists", async () => {
-    process.env.VERCEL_TOKEN = "v_tok_12345678901234567890";
-    process.env.VERCEL_PROJECT_ID = "prj_fallback";
+  it("falls back to KODEX_VERCEL_PROJECT_ID only when no auto-matched project exists", async () => {
+    process.env.KODEX_VERCEL_TOKEN = "v_tok_12345678901234567890";
+    process.env.KODEX_VERCEL_PROJECT_ID = "prj_fallback";
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -158,7 +176,7 @@ describe("Vercel project auto-matching and cache invalidation", () => {
   });
 
   it("listRepos attaches auto-matched Vercel project info to pushable repos", async () => {
-    process.env.VERCEL_TOKEN = "v_tok_12345678901234567890";
+    process.env.KODEX_VERCEL_TOKEN = "v_tok_12345678901234567890";
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -209,7 +227,7 @@ describe("per-repo DB ledger & /tmp cache isolation", () => {
 
 describe("create_repo", () => {
   it("creates GitHub repo + links Vercel project + invalidates Vercel cache", async () => {
-    process.env.VERCEL_TOKEN = "v_tok_12345678901234567890";
+    process.env.KODEX_VERCEL_TOKEN = "v_tok_12345678901234567890";
     const fetchMock = vi.fn()
       // First call primes cache
       .mockResolvedValueOnce(new Response(JSON.stringify({ projects: [] }), { status: 200 }))
@@ -251,7 +269,7 @@ describe("create_repo", () => {
   });
 
   it("succeeds partially with vercel_warning when Vercel linking fails", async () => {
-    process.env.VERCEL_TOKEN = "v_tok_12345678901234567890";
+    process.env.KODEX_VERCEL_TOKEN = "v_tok_12345678901234567890";
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { message: "GitHub app not installed" } }), { status: 400 })),

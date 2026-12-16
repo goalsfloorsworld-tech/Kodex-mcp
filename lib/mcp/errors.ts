@@ -46,7 +46,7 @@ export function toToolError(e: unknown, context: string): ToolError {
 
   if (status === 401) {
     return new ToolError("NOT_CONFIGURED", `${context}: upstream rejected the token (401).`,
-      "Check GITHUB_TOKEN / VERCEL_TOKEN in this server's environment variables, then redeploy.");
+      "Check GITHUB_TOKEN / KODEX_VERCEL_TOKEN in this server's environment variables, then redeploy.");
   }
   if (status === 403) {
     if (/rate limit|secondary/i.test(msg)) {

@@ -175,11 +175,11 @@ Things that legitimately produce "no deployment, ever":
 
 ```http
 GET https://api.vercel.com/v7/deployments
-      ?projectId={VERCEL_PROJECT_ID}
+      ?projectId={KODEX_VERCEL_PROJECT_ID}
       &sha={commit_sha}
       &limit=5
-      &teamId={VERCEL_TEAM_ID}        # only when the project belongs to a team
-Authorization: Bearer {VERCEL_TOKEN}
+      &teamId={KODEX_VERCEL_TEAM_ID}        # only when the project belongs to a team
+Authorization: Bearer {KODEX_VERCEL_TOKEN}
 ```
 
 Verified parameters on `/v7/deployments`: `app`, `from`, `to`, `since`, `until`, `limit`, `projectId`, `projectIds`, `ids`, `target`, `state`, **`branch`**, **`sha`**, `users`, `creators`, `rollbackCandidate`, `teamId`, `slug`, plus `meta-<key>=<value>` filters.
@@ -253,7 +253,7 @@ Branch slugging: lowercase, `/` and `_` → `-`, non-alphanumerics stripped, tru
 ```json
 "note": "This preview is protected by Vercel Authentication. The user must be signed in to the Vercel team to open it, or you can add a Protection Bypass for Automation secret (Project Settings -> Deployment Protection) and pass it as ?x-vercel-protection-bypass=<secret>."
 ```
-Optional env `VERCEL_PROTECTION_BYPASS` — when set, it is appended to returned URLs. Default previews on Hobby are public, so this is an edge case, but it is a confusing one when it hits.
+Optional env `KODEX_VERCEL_PROTECTION_BYPASS` — when set, it is appended to returned URLs. Default previews on Hobby are public, so this is an edge case, but it is a confusing one when it hits.
 
 ---
 
@@ -267,7 +267,7 @@ GET https://api.vercel.com/v3/deployments/{idOrUrl}/events
       &limit=-1
       &direction=backward
       &teamId=…
-Authorization: Bearer {VERCEL_TOKEN}
+Authorization: Bearer {KODEX_VERCEL_TOKEN}
 ```
 
 - `limit=-1` returns all available logs.
@@ -472,13 +472,13 @@ Two builds, six tool calls, zero human intervention until the review. That is th
 const BASE = "https://api.vercel.com";
 
 export async function vercelFetch<T>(path: string, init: RequestInit & { deadline?: number } = {}) {
-  if (!env.VERCEL_TOKEN) {
+  if (!env.KODEX_VERCEL_TOKEN) {
     throw new ToolError("NOT_CONFIGURED",
-      "VERCEL_TOKEN is not set, so preview tools are unavailable.",
-      "Add VERCEL_TOKEN and VERCEL_PROJECT_ID in this server's Vercel project settings, then redeploy.");
+      "KODEX_VERCEL_TOKEN is not set, so preview tools are unavailable.",
+      "Add KODEX_VERCEL_TOKEN in this server's Vercel project settings, then redeploy.");
   }
   const url = new URL(path, BASE);
-  if (env.VERCEL_TEAM_ID) url.searchParams.set("teamId", env.VERCEL_TEAM_ID);
+  if (env.KODEX_VERCEL_TEAM_ID) url.searchParams.set("teamId", env.KODEX_VERCEL_TEAM_ID);
 
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), Math.max(1_000, (init.deadline ?? Date.now() + 20_000) - Date.now()));
@@ -486,15 +486,15 @@ export async function vercelFetch<T>(path: string, init: RequestInit & { deadlin
     const res = await fetch(url, {
       ...init,
       signal: ctl.signal,
-      headers: { Authorization: `Bearer ${env.VERCEL_TOKEN}`,
+      headers: { Authorization: `Bearer ${env.KODEX_VERCEL_TOKEN}`,
                  "Content-Type": "application/json", ...init.headers },
     });
     if (res.status === 401) throw new ToolError("NOT_CONFIGURED",
-      "Vercel rejected the token (401).", "Regenerate VERCEL_TOKEN and check VERCEL_TEAM_ID.");
+      "Vercel rejected the token (401).", "Regenerate KODEX_VERCEL_TOKEN and check KODEX_VERCEL_TEAM_ID.");
     if (res.status === 403) throw new ToolError("NOT_CONFIGURED",
-      "Vercel returned 403.", "The token lacks access to this project/team. Check VERCEL_TEAM_ID.");
+      "Vercel returned 403.", "The token lacks access to this project/team. Check KODEX_VERCEL_TEAM_ID.");
     if (res.status === 404) throw new ToolError("NOT_FOUND",
-      "Vercel resource not found.", "Check VERCEL_PROJECT_ID (Project Settings -> General -> Project ID).");
+      "Vercel resource not found.", "Check KODEX_VERCEL_PROJECT_ID (Project Settings -> General -> Project ID).");
     if (res.status === 429) throw new ToolError("RATE_LIMITED",
       "Vercel rate limit.", `Retry after ${res.headers.get("retry-after") ?? "60"}s.`);
     if (!res.ok) throw new ToolError("UPSTREAM_ERROR", `Vercel ${res.status}: ${await res.text()}`);

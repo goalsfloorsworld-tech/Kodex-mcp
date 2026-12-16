@@ -22,7 +22,7 @@ export const listReposTool = {
     description:
       "List GitHub repos with push access, auto-matched against linked Vercel projects. Call first when working across multiple repos.",
     inputSchema: z.object({
-      include_vercel: z.boolean().default(true).describe("Auto-match Vercel projects when VERCEL_TOKEN is set."),
+      include_vercel: z.boolean().default(true).describe("Auto-match Vercel projects when KODEX_VERCEL_TOKEN is set."),
     }),
   },
   handler: async (args: { include_vercel?: boolean }) => {
@@ -45,7 +45,7 @@ export const createRepoTool = {
       description: z.string().max(350).optional(),
       private: z.boolean().default(true),
       auto_init: z.boolean().default(true).describe("Create initial README + default branch so branch/commit tools work immediately."),
-      link_vercel: z.boolean().default(false).describe("Also create & link a Vercel project (if VERCEL_TOKEN is set)."),
+      link_vercel: z.boolean().default(false).describe("Also create & link a Vercel project (if KODEX_VERCEL_TOKEN is set)."),
       framework: z.string().max(40).optional().describe("Optional Vercel framework preset, e.g. 'nextjs', 'vite', 'astro'."),
     }),
   },

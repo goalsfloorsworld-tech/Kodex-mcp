@@ -30,7 +30,7 @@ function serialiseToolSchema(tool: (typeof ALL_TOOLS)[number]): string {
 }
 
 afterEach(() => {
-  for (const k of ["GITHUB_TOKEN", "GITHUB_REPO", "VERCEL_TOKEN", "VERCEL_PROJECT_ID", "STAGING_DB_URL"]) {
+  for (const k of ["GITHUB_TOKEN", "GITHUB_REPO", "KODEX_VERCEL_TOKEN", "KODEX_VERCEL_PROJECT_ID", "STAGING_DB_URL"]) {
     delete process.env[k];
   }
 });
@@ -170,7 +170,7 @@ describe("dynamic tool exposure (tools/list)", () => {
 
   it("GitHub + Vercel -> exposes all 14 tools and includes preview instructions", () => {
     process.env.GITHUB_TOKEN = "github_pat_exampletoken";
-    process.env.VERCEL_TOKEN = "vercel_token_example";
+    process.env.KODEX_VERCEL_TOKEN = "vercel_token_example";
     const cfg = resolveRuntimeConfig();
     expect(getActiveTools(cfg)).toHaveLength(14);
     expect(buildServerInstructions(cfg)).toContain("get_preview_deployment");

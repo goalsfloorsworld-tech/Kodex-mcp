@@ -57,8 +57,8 @@ export const getSetupStatusTool = {
       const vercel: Record<string, unknown> = {
         connected: config.capabilities.vercelConnected,
         mode: "auto-match-by-repo",
-        default_project_fallback: env.VERCEL_PROJECT_ID,
-        team_id: env.VERCEL_TEAM_ID ? "(set)" : undefined,
+        default_project_fallback: env.KODEX_VERCEL_PROJECT_ID,
+        team_id: env.KODEX_VERCEL_TEAM_ID ? "(set)" : undefined,
       };
 
       if (args.deep && config.capabilities.vercelConnected) {
@@ -74,7 +74,7 @@ export const getSetupStatusTool = {
         warnings.push("GITHUB_TOKEN is not set. GitHub tools are hidden.");
       }
       if (!config.capabilities.vercelConnected) {
-        warnings.push("VERCEL_TOKEN is not set. Preview tools are hidden; GitHub and database tools still work.");
+        warnings.push("KODEX_VERCEL_TOKEN is not set. Preview tools are hidden; GitHub and database tools still work.");
       }
 
       return ok({

@@ -13,10 +13,10 @@ const EnvSchema = z.object({
   GITHUB_TOKEN: z.string().min(20),
   GITHUB_REPO: z.string().regex(/^[\w.-]+\/[\w.-]+$/, "Expected owner/repo").optional(),
 
-  VERCEL_TOKEN: z.string().min(20).optional(),
-  VERCEL_PROJECT_ID: z.string().optional(),
-  VERCEL_TEAM_ID: z.string().optional(),
-  VERCEL_PROTECTION_BYPASS: z.string().optional(),
+  KODEX_VERCEL_TOKEN: z.string().min(20).optional(),
+  KODEX_VERCEL_PROJECT_ID: z.string().optional(),
+  KODEX_VERCEL_TEAM_ID: z.string().optional(),
+  KODEX_VERCEL_PROTECTION_BYPASS: z.string().optional(),
 
   STAGING_DB_URL: z.string().url().optional(),
   STAGING_DB_ACKNOWLEDGED: z.string().optional(),
@@ -56,10 +56,10 @@ export const env = {
   get DASHBOARD_PASSWORD() { return raw("DASHBOARD_PASSWORD"); },
   get GITHUB_TOKEN() { return raw("GITHUB_TOKEN"); },
   get GITHUB_REPO() { return raw("GITHUB_REPO"); },
-  get VERCEL_TOKEN() { return raw("VERCEL_TOKEN"); },
-  get VERCEL_PROJECT_ID() { return raw("VERCEL_PROJECT_ID"); },
-  get VERCEL_TEAM_ID() { return raw("VERCEL_TEAM_ID"); },
-  get VERCEL_PROTECTION_BYPASS() { return raw("VERCEL_PROTECTION_BYPASS"); },
+  get KODEX_VERCEL_TOKEN() { return raw("KODEX_VERCEL_TOKEN"); },
+  get KODEX_VERCEL_PROJECT_ID() { return raw("KODEX_VERCEL_PROJECT_ID"); },
+  get KODEX_VERCEL_TEAM_ID() { return raw("KODEX_VERCEL_TEAM_ID"); },
+  get KODEX_VERCEL_PROTECTION_BYPASS() { return raw("KODEX_VERCEL_PROTECTION_BYPASS"); },
   get STAGING_DB_URL() { return raw("STAGING_DB_URL"); },
   get STAGING_DB_ACKNOWLEDGED() { return raw("STAGING_DB_ACKNOWLEDGED") === "true"; },
   get DEFAULT_BASE_BRANCH() { return raw("DEFAULT_BASE_BRANCH") ?? "main"; },
@@ -94,9 +94,9 @@ export function secretPairs(): Array<[name: string, value: string]> {
     "MCP_AUTH_SECRET",
     "DASHBOARD_PASSWORD",
     "GITHUB_TOKEN",
-    "VERCEL_TOKEN",
+    "KODEX_VERCEL_TOKEN",
     "STAGING_DB_URL",
-    "VERCEL_PROTECTION_BYPASS",
+    "KODEX_VERCEL_PROTECTION_BYPASS",
   ];
   const out: Array<[string, string]> = [];
   for (const n of names) {

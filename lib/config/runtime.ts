@@ -15,9 +15,9 @@ export type IntegrationCapabilities = {
 /**
  * Resolved per-request capability and configuration boundary.
  *
- * GITHUB_REPO and VERCEL_PROJECT_ID are optional fallback defaults only;
+ * GITHUB_REPO and KODEX_VERCEL_PROJECT_ID are optional fallback defaults only;
  * multi-repo discovery and Vercel project auto-matching work whenever
- * GITHUB_TOKEN / VERCEL_TOKEN are set.
+ * GITHUB_TOKEN / KODEX_VERCEL_TOKEN are set.
  */
 export type RuntimeConfig = {
   mcpAuthSecret?: string;
@@ -38,9 +38,9 @@ export function resolveRuntimeConfig(): RuntimeConfig {
   const githubToken = env.GITHUB_TOKEN;
   const githubRepo = env.GITHUB_REPO;
   const parts = repoParts();
-  const vercelToken = env.VERCEL_TOKEN;
-  const vercelProjectId = env.VERCEL_PROJECT_ID;
-  const vercelTeamId = env.VERCEL_TEAM_ID;
+  const vercelToken = env.KODEX_VERCEL_TOKEN;
+  const vercelProjectId = env.KODEX_VERCEL_PROJECT_ID;
+  const vercelTeamId = env.KODEX_VERCEL_TEAM_ID;
   const stagingDbUrl = env.STAGING_DB_URL;
 
   const mcpAuthConfigured = Boolean(mcpAuthSecret && mcpAuthSecret.length >= MIN_MCP_AUTH_SECRET_LEN);

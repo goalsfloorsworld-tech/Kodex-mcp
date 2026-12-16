@@ -209,8 +209,8 @@ sequenceDiagram
    - `DASHBOARD_PASSWORD` — password (≥ 8 chars) to lock/unlock the `/` web console
    - `MCP_AUTH_SECRET` — generated with `openssl rand -hex 32`, strictly for `/api/mcp`
    - `GITHUB_TOKEN` — GitHub PAT with push/PR access to your repositories
-   - *(optional, independent)* `VERCEL_TOKEN` — auto-matches linked Vercel projects across your repositories (if omitted, Vercel tools are hidden from `tools/list`)
-   - *(optional)* `GITHUB_REPO` (default fallback), `VERCEL_PROJECT_ID` (fallback), `STAGING_DB_URL`, `VERCEL_TEAM_ID`, `PROTECTED_BRANCHES`
+   - *(optional, independent)* `KODEX_VERCEL_TOKEN` — auto-matches linked Vercel projects across your repositories (if omitted, Vercel tools are hidden from `tools/list`)
+   - *(optional)* `GITHUB_REPO` (default fallback), `KODEX_VERCEL_PROJECT_ID` (fallback), `STAGING_DB_URL`, `KODEX_VERCEL_TEAM_ID`, `PROTECTED_BRANCHES`
 4. Deploy finishes → `https://<name>.vercel.app` serves the dashboard.
 
 ### Phase 1 — Verify (≈30 seconds)

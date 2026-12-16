@@ -10,7 +10,8 @@ import { applyBranchPrefix, normaliseAiName, resolveIdentity, sanitiseAiSlug } f
 
 beforeEach(() => {
   for (const k of ["PROTECTED_BRANCHES", "BRANCH_PREFIX", "AI_NAME_OVERRIDE", "AI_WORKSPACE_DIR",
-                   "MCP_AUTH_SECRET", "DASHBOARD_PASSWORD", "GITHUB_TOKEN", "VERCEL_TOKEN", "STAGING_DB_URL"]) {
+                   "MCP_AUTH_SECRET", "DASHBOARD_PASSWORD", "GITHUB_TOKEN", "KODEX_VERCEL_TOKEN",
+                   "KODEX_VERCEL_PROTECTION_BYPASS", "STAGING_DB_URL"]) {
     delete process.env[k];
   }
 });
@@ -198,9 +199,9 @@ describe("output redaction", () => {
   });
 
   it("deep-redacts nested structures, which is where build logs live", () => {
-    process.env.VERCEL_TOKEN = "vercel_tok_abcdefghijklmnop";
+    process.env.KODEX_VERCEL_TOKEN = "vercel_tok_abcdefghijklmnop";
     const payload = {
-      log_excerpt: [`using ${process.env.VERCEL_TOKEN}`, "ok"],
+      log_excerpt: [`using ${process.env.KODEX_VERCEL_TOKEN}`, "ok"],
       nested: { deep: { value: "ghp_abcdefghijklmnopqrstuvwxyz0123456789" } },
     };
     const out = redactSecrets(payload);
