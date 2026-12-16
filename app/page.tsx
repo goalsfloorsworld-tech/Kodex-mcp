@@ -3,6 +3,7 @@ import { refreshDashboard } from "@/app/actions";
 import { CheckRow } from "@/components/CheckRow";
 import { ConfigTabs, type Snippet } from "@/components/ConfigTabs";
 import { CopyButton } from "@/components/CopyButton";
+import { DashboardTabs } from "@/components/DashboardTabs";
 import { KodexLogo } from "@/components/KodexLogo";
 import { UnlockForm } from "@/components/UnlockForm";
 import { Badge, Card, Code } from "@/components/ui/primitives";
@@ -48,7 +49,7 @@ function snippets(endpoint: string, secret: string, toolCount: number): Snippet[
         2,
       ),
       note:
-        "Add to claude_desktop_config.json (macOS: ~/Library/Application Support/Claude/, Windows: %APPDATA%\\Claude\\). If your build offers a custom connector with a header field, use the endpoint directly instead of mcp-remote.",
+        "Add to claude_desktop_config.json (macOS: ~/Library/Application Support/Claude/, Windows: %APPDATA%\\Claude\\). If your build offers a custom connector with a header field, use the Direct URL + Bearer Token above instead of mcp-remote.",
     },
     {
       id: "cursor",
@@ -170,6 +171,8 @@ export default async function Page() {
 
   const endpoint = `${origin}/api/mcp`;
   const secretForSnippets = config.mcpAuthSecret ?? SECRET_PLACEHOLDER;
+  const authHeaderValue = `Bearer ${secretForSnippets}`;
+  const isHttps = endpoint.startsWith("https://");
 
   const bySection = (s: Check["section"]) => report.checks.filter((c) => c.section === s);
   const score = (cs: Check[]) =>
@@ -194,6 +197,255 @@ export default async function Page() {
   const shownRepos = (report.repos ?? []).slice(0, 15);
   const totalRepos = report.totalRepos ?? 0;
   const vercelLinkedCount = (report.repos ?? []).filter((r) => Boolean(r.vercel_project_id)).length;
+
+  const overviewView = (
+    <div className="space-y-5">
+      {firstRun ? (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.04] p-4">
+          <h2 className="text-xs font-semibold text-amber-300">First-run setup</h2>
+          <div className="mt-2 grid grid-cols-1 gap-2 text-xs text-[var(--color-muted)] md:grid-cols-3">
+            <div>
+              <span className="font-medium text-[var(--color-fg)]">1. MCP secret:</span> Run{" "}
+              <Code>openssl rand -hex 32</Code> → <Code>MCP_AUTH_SECRET</Code>
+            </div>
+            <div>
+              <span className="font-medium text-[var(--color-fg)]">2. GitHub PAT:</span> Contents RW, Metadata R,
+              PRs RW → <Code>GITHUB_TOKEN</Code>
+            </div>
+            <div>
+              <span className="font-medium text-[var(--color-fg)]">3. Optional previews:</span> Vercel account token
+              → <Code>KODEX_VERCEL_TOKEN</Code>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Full-width summary strip */}
+      <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-4 py-3.5">
+          <div className="text-[0.7rem] text-[var(--color-muted)]">MCP Endpoint</div>
+          <div className="mt-1 flex items-center justify-between gap-2">
+            <span className="truncate font-mono text-xs font-medium text-[var(--color-fg)]">/api/mcp</span>
+            <Badge tone={config.capabilities.mcpAuthConfigured ? "ok" : "err"}>
+              {config.capabilities.mcpAuthConfigured ? "Auth ready" : "503 Unset"}
+            </Badge>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-4 py-3.5">
+          <div className="text-[0.7rem] text-[var(--color-muted)]">Repositories</div>
+          <div className="mt-1 flex items-baseline justify-between gap-2">
+            <span className="text-lg font-semibold tracking-tight text-[var(--color-fg)]">
+              {config.capabilities.githubConnected ? totalRepos : "—"}
+            </span>
+            <span className="font-mono text-[0.7rem] text-[var(--color-muted)]">
+              {config.capabilities.githubConnected ? "pushable" : "GitHub disconnected"}
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-4 py-3.5">
+          <div className="text-[0.7rem] text-[var(--color-muted)]">Vercel Auto-Match</div>
+          <div className="mt-1 flex items-baseline justify-between gap-2">
+            <span className="text-lg font-semibold tracking-tight text-[var(--color-fg)]">
+              {config.capabilities.vercelConnected ? vercelLinkedCount : "—"}
+            </span>
+            <span className="font-mono text-[0.7rem] text-[var(--color-muted)]">
+              {config.capabilities.vercelConnected ? "linked projects" : "disconnected"}
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-4 py-3.5">
+          <div className="text-[0.7rem] text-[var(--color-muted)]">Exposed MCP Tools</div>
+          <div className="mt-1 flex items-baseline justify-between gap-2">
+            <span className="text-lg font-semibold tracking-tight text-[var(--color-fg)]">
+              {activeTools.length}
+            </span>
+            <span className="font-mono text-[0.7rem] text-[var(--color-muted)]">
+              ~{(schemaTokens / 1000).toFixed(1)}k tokens
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Full-width 12-column responsive layout */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="space-y-5 lg:col-span-5">
+          <Card title="Configuration" right={score(bySection("config"))}>
+            {bySection("config").map((c) => (
+              <CheckRow key={c.id} check={c} unlocked={true} />
+            ))}
+          </Card>
+
+          <Card title="Database sandbox" right={score(bySection("database"))}>
+            {bySection("database").map((c) => (
+              <CheckRow key={c.id} check={c} unlocked={true} />
+            ))}
+          </Card>
+
+          <Card title="Security posture" right={score(bySection("security"))}>
+            {bySection("security").map((c) => (
+              <CheckRow key={c.id} check={c} unlocked={true} />
+            ))}
+          </Card>
+        </div>
+
+        <div className="space-y-5 lg:col-span-7">
+          {config.capabilities.githubConnected ? (
+            <Card
+              title="Connected repositories"
+              right={`${totalRepos} pushable${totalRepos > 15 ? " · showing 15" : ""}`}
+            >
+              {shownRepos.length === 0 ? (
+                <div className="px-4 py-3 text-xs text-[var(--color-muted)]">
+                  No pushable repositories detected for this token. Use <Code>create_repo</Code> or grant repo
+                  write access to <Code>GITHUB_TOKEN</Code>.
+                </div>
+              ) : (
+                shownRepos.map((repo) => (
+                  <div
+                    key={repo.full_name}
+                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5"
+                  >
+                    <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                      <span className="font-mono text-xs text-[var(--color-fg)]">{repo.full_name}</span>
+                      <span className="text-[0.7rem] text-zinc-500">
+                        {repo.default_branch} · {repo.private ? "private" : "public"}
+                      </span>
+                    </div>
+                    {repo.vercel_project_id ? (
+                      <Badge tone="ok">Vercel · {repo.vercel_project_name}</Badge>
+                    ) : (
+                      <Badge tone="muted">GitHub only</Badge>
+                    )}
+                  </div>
+                ))
+              )}
+              {totalRepos > 15 ? (
+                <div className="px-4 py-2.5 text-xs text-[var(--color-muted)]">
+                  + {totalRepos - 15} more accessible via <Code>list_repos</Code>
+                </div>
+              ) : null}
+            </Card>
+          ) : null}
+
+          <Card
+            title={`Tools exposed (${activeTools.length})`}
+            right={`~${(schemaTokens / 1000).toFixed(1)}k tokens`}
+          >
+            <div className="p-4">
+              <div className="flex flex-wrap gap-1.5">
+                {activeTools.map((t) => (
+                  <span
+                    key={t.name}
+                    className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 font-mono text-[0.7rem] text-zinc-300"
+                  >
+                    {t.name}
+                  </span>
+                ))}
+              </div>
+              {hiddenNotes.length > 0 ? (
+                <p className="mt-3 text-xs leading-relaxed text-[var(--color-muted)]">
+                  {hiddenNotes.join(" ")}
+                </p>
+              ) : null}
+              <p className="mt-3 text-xs leading-relaxed text-[var(--color-muted)]">
+                Branches are namespaced per assistant (<Code>claude/add-billing</Code>,{" "}
+                <Code>gemini/fix-auth</Code>), with rolling handoffs at <Code>ai/&lt;name&gt;/handoff.md</Code>{" "}
+                and migrations in <Code>ai/&lt;name&gt;/db/</Code>.
+              </p>
+            </div>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+
+  const connectView = (
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <div className="space-y-5 lg:col-span-5">
+        <Card title="Direct MCP connection" right="Gemini · Web Apps · Custom Connectors">
+          <div className="space-y-4 p-4">
+            {!config.mcpAuthSecret ? (
+              <div className="rounded-md border border-amber-500/30 bg-amber-500/[0.04] px-3 py-2.5 text-xs text-[var(--color-warn)]">
+                <Code>MCP_AUTH_SECRET</Code> is not set yet. Add it in Vercel Environment Variables and redeploy before
+                connecting an AI client.
+              </div>
+            ) : null}
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--color-fg)]">MCP server URL</span>
+                <CopyButton value={endpoint} label="Copy URL" />
+              </div>
+              <div className="overflow-x-auto whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs text-zinc-200">
+                {endpoint}
+              </div>
+              {!isHttps ? (
+                <p className="text-[0.7rem] text-amber-300">
+                  Gemini and web connectors require an <Code>https://</Code> URL. Deploy to Vercel to get your live
+                  HTTPS endpoint.
+                </p>
+              ) : null}
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--color-fg)]">Bearer token</span>
+                <CopyButton value={secretForSnippets} label="Copy token" />
+              </div>
+              <div className="overflow-x-auto whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs text-zinc-200">
+                {secretForSnippets}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--color-fg)]">Authorization header value</span>
+                <CopyButton value={authHeaderValue} label="Copy header" />
+              </div>
+              <div className="overflow-x-auto whitespace-nowrap rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs text-zinc-200">
+                Authorization: {authHeaderValue}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2 p-4 text-xs text-[var(--color-muted)]">
+            <div className="font-medium text-[var(--color-fg)]">How to connect in Gemini (Custom Connected App)</div>
+            <ol className="list-inside list-decimal space-y-1.5 leading-relaxed">
+              <li>
+                Paste the <strong className="text-[var(--color-fg)]">MCP server URL</strong> above into{" "}
+                <strong className="text-[var(--color-fg)]">MCP server URL</strong>.
+              </li>
+              <li>
+                Click <strong className="text-[var(--color-fg)]">Additional settings → Show more</strong>.
+              </li>
+              <li>
+                Choose <strong className="text-[var(--color-fg)]">Bearer token</strong> (or Custom Header{" "}
+                <Code>Authorization</Code>) and paste the pre-filled token/value above, then click{" "}
+                <strong className="text-[var(--color-fg)]">Next</strong>.
+              </li>
+            </ol>
+          </div>
+        </Card>
+      </div>
+
+      <div className="space-y-5 lg:col-span-7">
+        <Card
+          title="CLI & editor setup"
+          right={
+            <span className="flex items-center gap-2">
+              <span className="hidden font-mono sm:inline">{endpoint.replace(/^https?:\/\//, "")}</span>
+              <CopyButton value={endpoint} label="Copy URL" />
+            </span>
+          }
+        >
+          <ConfigTabs snippets={snippets(endpoint, secretForSnippets, activeTools.length)} />
+        </Card>
+      </div>
+    </div>
+  );
 
   return (
     <div className="min-h-[100dvh] w-full">
@@ -222,184 +474,8 @@ export default async function Page() {
         </div>
       </header>
 
-      <main className="w-full space-y-5 px-5 py-6 sm:px-8 lg:px-10">
-        {firstRun ? (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.04] p-4">
-            <h2 className="text-xs font-semibold text-amber-300">First-run setup</h2>
-            <div className="mt-2 grid grid-cols-1 gap-2 text-xs text-[var(--color-muted)] md:grid-cols-3">
-              <div>
-                <span className="font-medium text-[var(--color-fg)]">1. MCP secret:</span> Run{" "}
-                <Code>openssl rand -hex 32</Code> → <Code>MCP_AUTH_SECRET</Code>
-              </div>
-              <div>
-                <span className="font-medium text-[var(--color-fg)]">2. GitHub PAT:</span> Contents RW, Metadata R,
-                PRs RW → <Code>GITHUB_TOKEN</Code>
-              </div>
-              <div>
-                <span className="font-medium text-[var(--color-fg)]">3. Optional previews:</span> Vercel account token
-                → <Code>KODEX_VERCEL_TOKEN</Code>
-              </div>
-            </div>
-          </div>
-        ) : null}
-
-        {/* Full-width summary strip */}
-        <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-4 py-3.5">
-            <div className="text-[0.7rem] text-[var(--color-muted)]">MCP Endpoint</div>
-            <div className="mt-1 flex items-center justify-between gap-2">
-              <span className="truncate font-mono text-xs font-medium text-[var(--color-fg)]">/api/mcp</span>
-              <Badge tone={config.capabilities.mcpAuthConfigured ? "ok" : "err"}>
-                {config.capabilities.mcpAuthConfigured ? "Auth ready" : "503 Unset"}
-              </Badge>
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-4 py-3.5">
-            <div className="text-[0.7rem] text-[var(--color-muted)]">Repositories</div>
-            <div className="mt-1 flex items-baseline justify-between gap-2">
-              <span className="text-lg font-semibold tracking-tight text-[var(--color-fg)]">
-                {config.capabilities.githubConnected ? totalRepos : "—"}
-              </span>
-              <span className="font-mono text-[0.7rem] text-[var(--color-muted)]">
-                {config.capabilities.githubConnected ? "pushable" : "GitHub disconnected"}
-              </span>
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-4 py-3.5">
-            <div className="text-[0.7rem] text-[var(--color-muted)]">Vercel Auto-Match</div>
-            <div className="mt-1 flex items-baseline justify-between gap-2">
-              <span className="text-lg font-semibold tracking-tight text-[var(--color-fg)]">
-                {config.capabilities.vercelConnected ? vercelLinkedCount : "—"}
-              </span>
-              <span className="font-mono text-[0.7rem] text-[var(--color-muted)]">
-                {config.capabilities.vercelConnected ? "linked projects" : "disconnected"}
-              </span>
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-4 py-3.5">
-            <div className="text-[0.7rem] text-[var(--color-muted)]">Exposed MCP Tools</div>
-            <div className="mt-1 flex items-baseline justify-between gap-2">
-              <span className="text-lg font-semibold tracking-tight text-[var(--color-fg)]">
-                {activeTools.length}
-              </span>
-              <span className="font-mono text-[0.7rem] text-[var(--color-muted)]">
-                ~{(schemaTokens / 1000).toFixed(1)}k tokens
-              </span>
-            </div>
-          </div>
-        </section>
-
-        {/* Full-width 12-column responsive layout */}
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div className="space-y-5 lg:col-span-5">
-            <Card title="Configuration" right={score(bySection("config"))}>
-              {bySection("config").map((c) => (
-                <CheckRow key={c.id} check={c} unlocked={true} />
-              ))}
-            </Card>
-
-            <Card title="Database sandbox" right={score(bySection("database"))}>
-              {bySection("database").map((c) => (
-                <CheckRow key={c.id} check={c} unlocked={true} />
-              ))}
-            </Card>
-
-            <Card title="Security posture" right={score(bySection("security"))}>
-              {bySection("security").map((c) => (
-                <CheckRow key={c.id} check={c} unlocked={true} />
-              ))}
-            </Card>
-          </div>
-
-          <div className="space-y-5 lg:col-span-7">
-            {config.capabilities.githubConnected ? (
-              <Card
-                title="Connected repositories"
-                right={`${totalRepos} pushable${totalRepos > 15 ? " · showing 15" : ""}`}
-              >
-                {shownRepos.length === 0 ? (
-                  <div className="px-4 py-3 text-xs text-[var(--color-muted)]">
-                    No pushable repositories detected for this token. Use <Code>create_repo</Code> or grant repo
-                    write access to <Code>GITHUB_TOKEN</Code>.
-                  </div>
-                ) : (
-                  shownRepos.map((repo) => (
-                    <div
-                      key={repo.full_name}
-                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5"
-                    >
-                      <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                        <span className="font-mono text-xs text-[var(--color-fg)]">{repo.full_name}</span>
-                        <span className="text-[0.7rem] text-zinc-500">
-                          {repo.default_branch} · {repo.private ? "private" : "public"}
-                        </span>
-                      </div>
-                      {repo.vercel_project_id ? (
-                        <Badge tone="ok">Vercel · {repo.vercel_project_name}</Badge>
-                      ) : (
-                        <Badge tone="muted">GitHub only</Badge>
-                      )}
-                    </div>
-                  ))
-                )}
-                {totalRepos > 15 ? (
-                  <div className="px-4 py-2.5 text-xs text-[var(--color-muted)]">
-                    + {totalRepos - 15} more accessible via <Code>list_repos</Code>
-                  </div>
-                ) : null}
-              </Card>
-            ) : null}
-
-            <Card
-              title="Connect your AI client"
-              right={
-                <span className="flex items-center gap-2">
-                  <span className="hidden font-mono sm:inline">{endpoint.replace(/^https?:\/\//, "")}</span>
-                  <CopyButton value={endpoint} label="Copy URL" />
-                </span>
-              }
-            >
-              <ConfigTabs snippets={snippets(endpoint, secretForSnippets, activeTools.length)} />
-              {!config.mcpAuthSecret ? (
-                <div className="px-4 py-3 text-xs text-[var(--color-warn)]">
-                  <Code>MCP_AUTH_SECRET</Code> is not set yet. Add it in Vercel Environment Variables and redeploy so
-                  clients can authenticate to <Code>/api/mcp</Code>.
-                </div>
-              ) : null}
-            </Card>
-
-            <Card
-              title={`Tools exposed (${activeTools.length})`}
-              right={`~${(schemaTokens / 1000).toFixed(1)}k tokens`}
-            >
-              <div className="p-4">
-                <div className="flex flex-wrap gap-1.5">
-                  {activeTools.map((t) => (
-                    <span
-                      key={t.name}
-                      className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 font-mono text-[0.7rem] text-zinc-300"
-                    >
-                      {t.name}
-                    </span>
-                  ))}
-                </div>
-                {hiddenNotes.length > 0 ? (
-                  <p className="mt-3 text-xs leading-relaxed text-[var(--color-muted)]">
-                    {hiddenNotes.join(" ")}
-                  </p>
-                ) : null}
-                <p className="mt-3 text-xs leading-relaxed text-[var(--color-muted)]">
-                  Branches are namespaced per assistant (<Code>claude/add-billing</Code>,{" "}
-                  <Code>gemini/fix-auth</Code>), with rolling handoffs at <Code>ai/&lt;name&gt;/handoff.md</Code>{" "}
-                  and migrations in <Code>ai/&lt;name&gt;/db/</Code>.
-                </p>
-              </div>
-            </Card>
-          </div>
-        </div>
+      <main className="w-full space-y-5 px-5 py-5 sm:px-8 lg:px-10">
+        <DashboardTabs overview={overviewView} connect={connectView} />
 
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-5 text-xs text-zinc-500">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
