@@ -1,20 +1,28 @@
 # Gemini Handoff
 
 ## Objective
-Verify Kodex MCP v1.1 end-to-end (surgical patch commits, multi-AI handoff reading, GitHub CI checks, Vercel preview builds, and 1-click `/merge` approval) while bumping the server version metadata from `1.0.0` to `1.1.0`.
+Synchronize all public and internal documentation (`README.md`, `SECURITY.md`, `SETUP.md`, `CONTRIBUTING.md`, and `plan/*`) with Kodex MCP `v1.1.0` ahead of open-source launch.
 
 ## Decisions
-- Used `operation: "patch"` in `commit_multiple_files` across 5 files + `upsert` for this handoff in a single atomic commit to avoid full-file rewrites and keep Vercel builds to 1.
-- Confirmed `KODEX_VERCEL_PROTECTION_BYPASS` is currently a single global env var; future v1.1.1 enhancement can auto-resolve per-project protection bypass or support a project-id map for multi-repo setups.
+- Replaced placeholder `<you>/kodex-mcp` clone snippet in `README.md` with a clickable **Deploy with Vercel** button targeting `md-neyab/Kodex-mcp`.
+- Updated outbound-host / SSRF claims in `README.md` and `SECURITY.md` to accurately document `api.github.com`, `api.vercel.com`, and project-verified Vercel preview hosts used exclusively by `inspect_preview_url` (`redirect: "manual"`).
+- Removed stale "No OAuth" and "v2.0 real OAuth / multi-repo" references across `README.md`, `SECURITY.md`, `SETUP.md`, and `plan/*`; accurately documented single-owner stateless OAuth 2.0 (RFC 8414/9728/7591) as shipped in v1.0/v1.1 and scoped v2.0 to multi-user team RBAC & audit logs.
+- Clarified GitHub Fine-grained PAT permissions (`Actions` + `Commit statuses` Read-only, since Fine-grained PATs have no separate `Checks` permission).
+- Updated stale `v1.0.0`, `3,000` token budget, and `npm audit` references in `CONTRIBUTING.md` and `plan/*`.
 
 ## Files changed
-- `package.json` (`version` -> `1.1.0`)
-- `app/api/mcp/route.ts` (`serverInfo.version` -> `1.1.0`)
-- `lib/tools/status-tool.ts` (`server.version` -> `1.1.0`)
-- `lib/checks/index.ts` (`CheckReport.version` -> `1.1.0`)
-- `lib/github/client.ts` (`userAgent` -> `kodex-mcp/1.1.0`)
-- `ai/gemini/handoff.md` (rolling handoff created)
+- `README.md`
+- `SECURITY.md`
+- `SETUP.md`
+- `CONTRIBUTING.md`
+- `plan/01-overview-and-architecture.md`
+- `plan/02-tech-stack-and-folder-structure.md`
+- `plan/03-mcp-tools-specification.md`
+- `plan/05-vercel-preview-and-autodebug-loop.md`
+- `plan/06-security-and-guardrails.md`
+- `plan/07-setup-dashboard-and-opensource-launch.md`
+- `ai/gemini/handoff.md`
 
 ## Next steps
-- Approve and merge via the 1-click `/merge?challenge=...` dashboard URL minted by `merge_pr`.
-- After merge, re-check `get_setup_status` to confirm `version: "1.1.0"` is live.
+- Approve and merge via the 1-click `/merge?challenge=...` link after CI and Vercel preview pass.
+- Record a 35–45s demo video and upload the GitHub social preview image before publishing launch posts.

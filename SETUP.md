@@ -12,7 +12,7 @@ You do **not** need every variable on day one. `kodex-mcp` dynamically enables t
 |---|---|---|---|
 | `DASHBOARD_PASSWORD` | **Required** | Unlocks the web console at `/` | Min 8 chars. Completely separate from `MCP_AUTH_SECRET`. Never editable from UI. |
 | `MCP_AUTH_SECRET` | **Required** | Authenticates AI clients on `/api/mcp` (`Bearer` token) | Min 32 chars (`openssl rand -hex 32`). Without it, `/api/mcp` returns `503`. |
-| `GITHUB_TOKEN` | **Recommended** (Required for repo/code tools) | Exposes 10 GitHub tools (+ `merge_pr` if enabled) + DB schema/ledger tools | Multi-repo capable. Fine-grained PAT (add optional Checks/Actions: Read for `get_ci_checks`). |
+| `GITHUB_TOKEN` | **Recommended** (Required for repo/code tools) | Exposes 10 GitHub tools (+ `merge_pr` if enabled) + DB schema/ledger tools | Multi-repo capable. Fine-grained PAT (add optional Actions & Commit statuses: Read for `get_ci_checks`). |
 | `KODEX_VERCEL_TOKEN` | **Optional** | Exposes `get_preview_deployment`, `get_build_logs`, `inspect_preview_url`, `get_runtime_logs` | Omit if you don't use Vercel previews (`KODEX_`-prefixed to avoid Vercel system env collision). |
 | `KODEX_VERCEL_TEAM_ID` | **Optional** | Team-scoped Vercel API access | **Required if your Vercel projects belong to a Team** (otherwise Vercel returns 404). |
 | `KODEX_VERCEL_PROTECTION_BYPASS` | **Optional** | Sent via `x-vercel-protection-bypass` header by `inspect_preview_url` & preview links | Only needed if Vercel Deployment Protection is enabled on your preview apps. |
@@ -61,7 +61,7 @@ Go to **GitHub → Settings → Developer settings → Personal access tokens �
   - **Contents:** Read and write
   - **Metadata:** Read-only
   - **Pull requests:** Read and write
-  - **Checks & Actions *(optional)*:** Read-only (lets `get_ci_checks` and `merge_pr` pre-flight gates inspect CI status and job failure logs; omitted gracefully with warnings if not granted)
+  - **Actions & Commit statuses *(optional)*:** Read-only (lets `get_ci_checks` and `merge_pr` pre-flight gates inspect workflow runs and failed job logs; Fine-grained PATs do not have a separate "Checks" permission, and omitted permissions degrade gracefully with warnings)
 - **Everything else:** No access (especially keep **Workflows** write and **Secrets** disabled).
 
 > **Important limitation of Fine-grained PATs:** If a fine-grained PAT is locked to *"Only select repositories"*, GitHub returns `403` when calling `create_repo`. If you want AI assistants to create brand-new repositories via `create_repo`, use Option B below (or create the repo on GitHub first and add it to the PAT).
@@ -144,6 +144,7 @@ Inside the unlocked dashboard, open the **Connect your AI client** card and copy
     --header "Authorization: Bearer <MCP_AUTH_SECRET>"
   ```
 - **Cursor** (`.cursor/mcp.json` or `~/.cursor/mcp.json`), **Claude Desktop**, **Gemini CLI**, **VS Code**: copy directly from the dashboard tabs.
+- **Gemini Web / Claude Web (Custom Connectors):** Use the built-in **OAuth 2.0** credentials shown on the unlocked dashboard (`/.well-known/oauth-authorization-server` + `/oauth/authorize` gated by `DASHBOARD_PASSWORD`).
 
 Verify from terminal:
 ```bash
@@ -167,7 +168,7 @@ curl -s -X POST https://<your-kodex>.vercel.app/api/mcp \
 3. **Surgical Edits & Live Verification:** The AI can use `operation: "patch"` on `commit_multiple_files` for targeted hunks on large files, `inspect_preview_url` to verify live SSR routes, and `get_runtime_logs` to debug preview 500s.
 4. **Never touch production DB automatically:** Run SQL safely via `test_sql_query`, let `generate_migration_file` output a verified, idempotent SQL file under `ai/<ai_name>/db/`, then paste it into Supabase SQL Editor yourself after merging.
 5. **Cross-AI Handoff:** Each assistant writes a single rolling `ai/<ai_name>/handoff.md`. To switch from Claude to Gemini/Cursor, prompt: *"Call `read_ai_handoffs` in `owner/my-app` and continue."*
-5. **If a Secret Leaks:**
+6. **If a Secret Leaks:**
    - Rotate `MCP_AUTH_SECRET` or `DASHBOARD_PASSWORD` in Vercel → Redeploy.
    - Revoke `GITHUB_TOKEN` / `KODEX_VERCEL_TOKEN` immediately.
    - Audit recent commits on `<ai_name>/*` branches.

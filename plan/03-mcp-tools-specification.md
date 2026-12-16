@@ -786,7 +786,7 @@ z.object({
 ```json
 {
   "ok": true,
-  "server": { "name": "kodex-mcp", "version": "1.0.0" },
+  "server": { "name": "kodex-mcp", "version": "1.1.0" },
   "repo": { "full_name": "acme/storefront", "default_branch": "main",
             "permissions": { "contents": "write", "pull_requests": "write" } },
   "vercel": { "configured": true, "project_id": "prj_abc", "team": "acme" },

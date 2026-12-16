@@ -20,11 +20,11 @@ A developer using Claude, Cursor, Gemini CLI, or any Streamable-HTTP MCP client 
 
 Five context switches per iteration, and the riskiest step (DB migration) has no safety net.
 
-**Kodex MCP collapses that into one endpoint and 12 tools (<3k tokens of tool schema).** The AI drives the whole loop; the human reviews a live preview URL and a single `migration.sql` at the end.
+**Kodex MCP collapses that into one endpoint and up to 19 tools (<4.5k tokens of tool schema).** The AI drives the whole loop; the human reviews a live preview URL, a 1-click `/merge` approval link (when enabled), and a single `migration.sql` at the end.
 
 ### 1.1 Non-goals (keep the scope honest)
 
-- ❌ Not multi-tenant SaaS. One deployment = one user = one set of tokens. No user table, no OAuth provider, no billing.
+- ❌ Not multi-tenant SaaS. One deployment = one owner = one set of tokens. No user table, no multi-user IdP, no billing (the built-in stateless OAuth 2.0 server is single-owner only, backed by `DASHBOARD_PASSWORD` + `MCP_AUTH_SECRET`).
 - ❌ Not a replacement for the official GitHub MCP. No issues, projects, gists, actions dispatch, releases, code scanning.
 - ❌ Never writes to production Supabase. It **generates** `migration.sql`; the human runs it.
 - ❌ Never merges to `main` without an explicit, separately-authorised tool call.
@@ -258,7 +258,7 @@ sequenceDiagram
 | C4 | **Cold starts** (~300“900 ms base; PGlite's ~3 MB WASM adds ~400“800 ms to first instantiation). | Every DB tool call pays WASM boot. | PGlite is **lazily imported** (`await import("@electric-sql/pglite")`) inside DB tools only, so GitHub/Vercel tools never pay for it. Module-scope caching reuses the instance on warm invocations. Enabling **Fluid Compute** (free, on by default for new projects) keeps instances warm across calls and makes the warm path the common path. |
 | D5 | **No background jobs / no cron on the critical path.** | Can't "watch" a deployment server-side. | The polling loop lives in the **AI client's turn loop**, which is exactly where it belongs — the model decides whether to keep waiting or give up. |
 | C6 | **50 MB compressed function bundle.** | Pulling in `@octokit/rest` (full), Prisma engines, or a Postgres server would blow it. | Use `octokit`'s REST plugin only, `postgres` (porsager, ~50 KB) instead of `pg`, PGlite's WASM traced explicitly via `outputFileTracingIncludes`. Target bundle < 12 MB. |
-| C7 | **No persistent secret store.** | Nowhere to cache an OAuth refresh token. | No OAuth. A single static `MCP_AUTH_SECRET` bearer token, compared in constant time. Tokens live only in Vercel env vars. |
+| C7 | **No persistent secret store.** | Nowhere to persist multi-user OAuth sessions or token tables. | Stateless auth only: static `MCP_AUTH_SECRET` bearer tokens for CLI clients, plus a built-in stateless HMAC-signed OAuth 2.0 server (RFC 8414 / 9728 / 7591, consented via `DASHBOARD_PASSWORD`) for web MCP clients. All secrets live only in Vercel env vars. |
 | C8 | **The deployment URL is public.** Anyone who guesses it can POST to `/api/mcp`. | A naked MCP endpoint = remote code/commit execution for the internet. | Bearer auth (`MCP_AUTH_SECRET`) is mandatory and fail-closed on `/api/mcp`: unset or < 32 chars → **503 `Server misconfigured`**; wrong/missing bearer → **401**. Separately, `/` is gated by `DASHBOARD_PASSWORD` (fail-closed if unset or < 8 chars) using an `HttpOnly; SameSite=Strict` HMAC cookie. Neither password is editable from the UI. See `06-…md`. |
 | C9 | **Vercel request/response body limit (4.5 MB).** | A `read_files_batch` over a monorepo could exceed it. | Hard caps: 20 files/call, 100 KB/file after truncation, 400 KB total response, enforced *before* serialisation. |
 | C10 | **Hobby = 1 concurrent build on the app's project**, and builds are queued. | Two rapid `commit_multiple_files` calls can cancel the first deployment. | `get_preview_deployment` resolves deployments by **commit SHA**, never "latest", so a superseded build is detected as `CANCELED` rather than silently mis-reported. |

@@ -80,13 +80,9 @@ list_repos → scan_repo_structure → read_files_batch → create_branch → co
 
 ### 1. Deploy
 
-Fork this repo and import it on Vercel, or use the deploy button once you have published your fork:
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fmd-neyab%2FKodex-mcp&project-name=kodex-mcp&repository-name=kodex-mcp&env=DASHBOARD_PASSWORD,MCP_AUTH_SECRET,GITHUB_TOKEN&envDescription=Set%20separate%20DASHBOARD_PASSWORD%20and%20MCP_AUTH_SECRET%20plus%20your%20GITHUB_TOKEN%20(add%20optional%20KODEX_VERCEL_TOKEN%20for%20Vercel%20previews))
 
-```
-https://vercel.com/new/clone?repository-url=https://github.com/<you>/kodex-mcp
-  &project-name=kodex-mcp&repository-name=kodex-mcp
-  &env=DASHBOARD_PASSWORD,MCP_AUTH_SECRET,GITHUB_TOKEN,KODEX_VERCEL_TOKEN
-```
+Or fork [`md-neyab/Kodex-mcp`](https://github.com/md-neyab/Kodex-mcp) and import it directly on Vercel.
 
 ### 2. Set the two separate passwords
 
@@ -109,7 +105,7 @@ GitHub → Settings → Developer settings → **Personal access tokens** → Ge
 | Contents | **Read and write** |
 | Metadata | **Read-only** |
 | Pull requests | **Read and write** |
-| Checks & Actions *(optional)* | **Read-only** (for `get_ci_checks` logs/annotations; degrades gracefully if omitted) |
+| Actions & Commit statuses *(optional)* | **Read-only** (for `get_ci_checks` workflow runs & failed job logs; degrades gracefully if omitted) |
 | Everything else | **No access** — especially Workflows write and Secrets |
 
 ### 4. (Optional, independent) Create a Vercel token
@@ -217,7 +213,7 @@ The compiler **coalesces** (two `ADD COLUMN`s on one table become one `ALTER TAB
 
 | Threat | Control |
 |---|---|
-| Anyone POSTing to your public URL | Bearer auth, fail-closed. No secret → **503**; wrong secret → **401**. There is no dev-mode bypass. |
+| Anyone POSTing to your public URL | Static Bearer token or built-in stateless OAuth 2.0 (RFC 8414 / 9728 / 7591 for Gemini Web / Claude Web), fail-closed. No secret → **503**; wrong/invalid token → **401**. There is no dev-mode bypass. |
 | Prompt injection from repo content | Branch, path and SQL guards run in the **server**, on a chokepoint every tool returns through. The model's intent is irrelevant. |
 | Secret exfiltration via file read | `.env`, `*.pem`, `*.key`, `id_rsa`, `credentials.json` and friends are permanently blocked. `.env.example` is explicitly allowed — it holds names, not values. |
 | Secret exfiltration via commit | Content is scanned for real key formats before any blob is uploaded; a hit refuses the whole commit. |
@@ -281,8 +277,8 @@ Two worth knowing about:
 - **Can my team share one?** No — single-user by design. Each person forks.
 - **Can I use several AIs?** Yes. Each gets its own `<name>/*` branches and `ai/<name>/` workspace. That is the point.
 - **Does it work with GitLab / Netlify / Railway?** Not in v1.
-- **Can it merge to `main` for me?** Only with `ALLOW_MERGE=true`. Off by default.
-- **Does it send my code anywhere?** Only to GitHub and Vercel, both yours. No telemetry, no third parties. `grep -rn "fetch(" lib/` — there are two hosts, both hard-coded.
+- **Can it merge to `main` for me?** Only with `ALLOW_MERGE=true` (off by default) — and even then, `merge_pr` never merges directly from an AI call; it runs CI + Vercel readiness gates and issues a 10-minute `/merge` approval link requiring `DASHBOARD_PASSWORD`.
+- **Does it send my code anywhere?** Only to GitHub (`api.github.com`), Vercel (`api.vercel.com`), and — when you call `inspect_preview_url` — your own project-verified Vercel preview host (`*.vercel.app` or linked project domain) with strict SSRF checks and `redirect: "manual"`. No telemetry, no third parties.
 
 ## Development
 
@@ -301,11 +297,11 @@ The [`plan/`](plan/) directory contains the full design documents — architectu
 
 | Version | Theme |
 |---|---|
-| v1.0 | Multi-repo GitHub + auto-matched Vercel + per-repo DB sandbox, dynamic 14 tools, locked dashboard |
-| v1.1 | More build-log parsers (Vite, Astro, SvelteKit, Remix); better Prisma/Drizzle bootstrap |
-| v1.2 | `run_checks` — GitHub Actions results alongside Vercel builds |
-| v1.3 | Netlify + Cloudflare Pages adapters behind the same tool names |
-| v2.0 | Multi-repo via an allow-list; per-repo tokens; team mode with real OAuth |
+| v1.0 *(shipped)* | Multi-repo GitHub + auto-matched Vercel + per-repo PGlite DB sandbox, built-in stateless OAuth 2.0 + Bearer auth, locked dashboard |
+| v1.1 *(current)* | Up to 19 tools (<4.5k tokens): surgical `patch` commits, `get_ci_checks`, `inspect_preview_url`, `get_runtime_logs`, `read_ai_handoffs`, and 1-click `/merge` HMAC approval gate |
+| v1.2 | Per-project Vercel Protection Bypass auto-resolution; more build-log parsers (Vite, Astro, SvelteKit, Remix); better Prisma/Drizzle bootstrap |
+| v1.3 | Netlify + Cloudflare Pages adapters behind the same tool names; Docker / Node self-host guide |
+| v2.0 | Multi-user team mode with per-user RBAC, audit logs, and per-repo token allow-lists |
 
 ## License
 

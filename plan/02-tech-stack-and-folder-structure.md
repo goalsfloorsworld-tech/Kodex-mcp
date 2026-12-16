@@ -58,7 +58,7 @@ This is the **recommended** form anyway, because `retry` + `throttling` give us 
 ```json
 {
   "name": "kodex-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": false,
   "license": "MIT",
   "type": "module",
@@ -233,7 +233,7 @@ export const maxDuration = 300;            // Hobby ceiling (and default)
 export const dynamic = "force-dynamic";
 
 const handler = createMcpHandler(registerAllTools, {
-  serverInfo: { name: "kodex-mcp", version: "1.0.0" },
+  serverInfo: { name: "kodex-mcp", version: "1.1.0" },
   verboseLogs: env.KODEX_VERBOSE === "1",
   maxSubscriptions: 0,                     // we expose no subscriptions/listen streams
   instructions: [

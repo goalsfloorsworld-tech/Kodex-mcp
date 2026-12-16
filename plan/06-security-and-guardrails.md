@@ -117,7 +117,7 @@ Rotation (≤ 60 s): change the value in Vercel → Project → Settings → Env
 
 ### 2.5 What this is *not*
 
-Not OAuth, not per-user, not revocable per client. A single shared secret for a single-user deployment. Anyone holding it has full tool access. Documented plainly in the README under "Security model", with these rules:
+Not multi-user OAuth / RBAC, not revocable per individual teammate. Built-in stateless OAuth 2.0 (for Gemini Web / Claude Web custom connectors) and static Bearer auth both derive from a single owner's `MCP_AUTH_SECRET` + `DASHBOARD_PASSWORD`. Anyone holding `MCP_AUTH_SECRET` has full tool access. Documented plainly in the README under "Security model", with these rules:
 - Never commit it. Never paste it into a public issue or a screenshot.
 - Rotate if an AI client's logs are shared.
 - One deployment per person. Do not share your URL + token with a teammate — they would be committing as you.
@@ -426,7 +426,7 @@ Vercel → Account Settings → **Tokens** → Create.
 | **Scope** | the **team/account that owns the app's project** — not "all accounts" |
 | **Expiration** | shortest that is practical (90 days) |
 
-**The honest limitation:** Vercel personal access tokens are **not scoped per project**, and read/write is not separable. A token scoped to a team can read and modify everything in that team. Kodex only ever issues `GET` requests to three endpoints (`/v7/deployments`, `/v13/deployments/{id}`, `/v3/deployments/{id}/events`) plus two for the dashboard (`/v2/user`, `/v9/projects/{id}`) — but the *token* could do more if it leaked.
+**The honest limitation:** Vercel personal access tokens are **not scoped per project**, and read/write is not separable. A token scoped to a team can read and modify everything in that team. Kodex only calls read endpoints for deployments, projects, build logs, and runtime logs (plus `POST /v10/projects` only when `create_repo` is called with `link_vercel: true`) — but the *token* could do more if it leaked.
 
 Mitigations, documented in the README:
 1. Scope the token to a team containing only the one project.

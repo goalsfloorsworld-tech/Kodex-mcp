@@ -514,4 +514,4 @@ export async function vercelFetch<T>(path: string, init: RequestInit & { deadlin
 | Build logs | `GET /v3/deployments/{idOrUrl}/events` | `builds=1`, `limit=-1`, `direction=backward`, `since`, `until`, `teamId` |
 | Token validation (dashboard) | `GET /v2/user` | — |
 | Project validation (dashboard) | `GET /v9/projects/{idOrName}` | `teamId` |
-| *(not used)* runtime logs | `GET /v1/projects/{p}/deployments/{d}/runtime-logs` | out of scope for v1 — build-time is where the self-healing value is |
+| Runtime logs (v1.1) | `GET /v1/projects/{p}/deployments/{d}/runtime-logs` | `teamId` — bounded NDJSON stream (`vercelStreamFetch`) with level/path/time filters |

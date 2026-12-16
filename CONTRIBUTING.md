@@ -2,7 +2,7 @@
 
 ## Principles — please read before opening a PR
 
-1. **The tool count is a budget, not a target.** `tests/schema-budget.test.ts` fails the build above 3,000 tokens of combined schema. A new tool needs a strong case; a new *argument* needs a cheap description.
+1. **The tool count is a budget, not a target.** `tests/schema-budget.test.ts` fails the build above 4,500 tokens of combined schema (up to 19 tools). A new tool needs a strong case; a new *argument* needs a cheap description.
 2. **Composite over granular.** If a workflow needs three calls, make it one. `read_files_batch`, not `read_file`.
 3. **Dependencies are expensive.** Fourteen runtime packages today. Justify any addition in the PR description.
 4. **Guard rails are not negotiable.** PRs that weaken branch protection, path blocking, secret scanning or output redaction will be closed. If you extend a guard, extend its test in the same PR.
@@ -33,7 +33,7 @@ In the Inspector choose transport **Streamable HTTP** and add the header `Author
 npm run typecheck && npm test && npm run build
 ```
 
-All three must pass. CI runs the same three plus `npm audit --audit-level=high`.
+All three must pass. CI runs the same three plus `npm audit --omit=dev --audit-level=high`.
 
 ## Good first issues
 

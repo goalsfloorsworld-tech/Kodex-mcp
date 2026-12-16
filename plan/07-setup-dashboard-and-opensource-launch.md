@@ -20,7 +20,7 @@ It is a React Server Component. Checks run on the server, in parallel, on every 
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│  ⟲ kodex-mcp                                      v1.0.0 · — All good  │
+│  ⟲ kodex-mcp                                      v1.1.0 · — All good  │
 │    Self-hosted unified MCP for GitHub + Vercel + DB                      │
 ├──────────────────────────────────────────────────────────────────────────┤
 │                                                                          │
@@ -116,7 +116,7 @@ Authorization: Bearer …    → unlocks identifiers (repo name, project id, …
 ```json
 {
   "status": "degraded",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "checks": {
     "auth_secret":   { "ok": true },
     "github_token":  { "ok": true, "detail": "fine-grained, expires in 73d" },
@@ -490,7 +490,7 @@ Also in the README:
 
 | Day | Where | Angle |
 |---|---|---|
-| 0 | GitHub release `v1.0.0` + CHANGELOG | — |
+| 0 | GitHub release `v1.1.0` + CHANGELOG | — |
 | 0 | **Show HN** | *"Show HN: Self-hosted MCP server that gives Claude a safe preview-deploy loop"* — lead with the problem (five context switches), post the GIF, be present in the thread for the first 4 hours. HN responds to "I built the thing I needed", not to feature lists. |
 | 0 | r/ClaudeAI, r/mcp | shorter, demo-first |
 | 1 | X/Twitter thread | 6 posts: problem → GIF → architecture diagram → the DB sandbox → security model → repo link |
@@ -501,7 +501,7 @@ Also in the README:
 
 ### 9.3 Positioning
 
-The one-liner: **"The official GitHub MCP gives your AI 90 tools and no deploy loop. Kodex gives it 12 tools and a preview URL."**
+The one-liner: **"The official GitHub MCP gives your AI 90 tools and no deploy loop. Kodex gives it up to 19 tools (<4.5k tokens), a preview URL, and a safe 1-click merge gate."**
 
 What to lead with, in order: (1) the preview URL before `main`, (2) multi-file atomic commits, (3) the DB sandbox and generated `migration.sql`, (4) self-hosted, free, MIT, (5) small token footprint.
 
@@ -511,12 +511,11 @@ What *not* to oversell: this is not an autonomous engineer. It is a tight loop w
 
 | Version | Theme |
 |---|---|
-| v1.0 | GitHub + Vercel + DB sandbox, 12 tools, dashboard |
-| v1.1 | More build-log parsers (Vite, Astro, SvelteKit, Remix); better Prisma/Drizzle bootstrap |
-| v1.2 | `run_checks` — trigger and read GitHub Actions results alongside Vercel builds |
-| v1.3 | Netlify + Cloudflare Pages adapters behind the same tool names |
-| v1.4 | Optional screenshot of the preview URL (headless browser on a separate, non-Hobby path) |
-| v2.0 | Multi-repo support via an allow-list; per-repo tokens; team mode with real OAuth |
+| v1.0 *(shipped)* | Multi-repo GitHub + auto-matched Vercel + per-repo PGlite DB sandbox, built-in stateless OAuth 2.0 + Bearer auth, locked dashboard |
+| v1.1 *(current)* | Up to 19 tools (<4.5k tokens): surgical `patch` commits, `get_ci_checks`, `inspect_preview_url`, `get_runtime_logs`, `read_ai_handoffs`, and 1-click `/merge` HMAC approval gate |
+| v1.2 | Per-project Vercel Protection Bypass auto-resolution; more build-log parsers (Vite, Astro, SvelteKit, Remix); better Prisma/Drizzle bootstrap |
+| v1.3 | Netlify + Cloudflare Pages adapters behind the same tool names; Docker / Node self-host guide |
+| v2.0 | Multi-user team mode with per-user RBAC, audit logs, and per-repo token allow-lists |
 
 ---
 
