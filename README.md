@@ -19,6 +19,7 @@
   <img alt="Up to 19 tools" src="https://img.shields.io/badge/tools-up%20to%2019-brightgreen.svg">
   <img alt="<4.5k tokens" src="https://img.shields.io/badge/schema-%3C4.5k%20tokens-brightgreen.svg">
   <img alt="Vercel Hobby" src="https://img.shields.io/badge/runs%20on-Vercel%20Hobby%20(free)-black.svg">
+  <a href="https://glama.ai/mcp/servers/md-neyab/Kodex-mcp"><img alt="Kodex MCP on Glama" src="https://glama.ai/mcp/servers/md-neyab/Kodex-mcp/badges/score.svg"></a>
 </p>
 
 ---
