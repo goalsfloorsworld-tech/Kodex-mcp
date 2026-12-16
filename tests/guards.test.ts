@@ -10,7 +10,7 @@ import { applyBranchPrefix, normaliseAiName, resolveIdentity, sanitiseAiSlug } f
 
 beforeEach(() => {
   for (const k of ["PROTECTED_BRANCHES", "BRANCH_PREFIX", "AI_NAME_OVERRIDE", "AI_WORKSPACE_DIR",
-                   "MCP_AUTH_SECRET", "GITHUB_TOKEN", "VERCEL_TOKEN", "STAGING_DB_URL"]) {
+                   "MCP_AUTH_SECRET", "DASHBOARD_PASSWORD", "GITHUB_TOKEN", "VERCEL_TOKEN", "STAGING_DB_URL"]) {
     delete process.env[k];
   }
 });
@@ -175,9 +175,12 @@ describe("secret content scanning", () => {
 describe("output redaction", () => {
   it("redacts configured secret VALUES by name", () => {
     process.env.GITHUB_TOKEN = "github_pat_11ABCDEFG0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    const out = redactString(`token is ${process.env.GITHUB_TOKEN} ok`);
+    process.env.DASHBOARD_PASSWORD = "super-secret-dashboard-pw";
+    const out = redactString(`token is ${process.env.GITHUB_TOKEN} pw is ${process.env.DASHBOARD_PASSWORD} ok`);
     expect(out).not.toContain(process.env.GITHUB_TOKEN);
+    expect(out).not.toContain(process.env.DASHBOARD_PASSWORD);
     expect(out).toContain("[REDACTED:GITHUB_TOKEN]");
+    expect(out).toContain("[REDACTED:DASHBOARD_PASSWORD]");
   });
 
   it("redacts token-shaped strings of unknown origin", () => {

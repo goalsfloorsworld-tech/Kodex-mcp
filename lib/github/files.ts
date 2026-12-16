@@ -25,6 +25,7 @@ export function looksBinary(path: string, buf: Buffer): boolean {
 export async function readFilesBatch(
   gh: GH,
   args: {
+    repo?: string;
     paths: string[];
     ref?: string;
     max_bytes_per_file?: number;
@@ -38,7 +39,7 @@ export async function readFilesBatch(
   blocked: Array<{ path: string; error: string; message: string }>;
   total_bytes: number;
 }> {
-  const { owner, repo } = requireRepo();
+  const { owner, repo } = requireRepo(args.repo);
   const maxBytes = Math.min(args.max_bytes_per_file ?? LIMITS.FILE_MAX_BYTES, 200_000);
   const numbered = args.include_line_numbers !== false;
 

@@ -129,6 +129,7 @@ export function sortPaths(a: string, b: string): number {
 export async function scanRepoStructure(
   gh: GH,
   args: {
+    repo?: string;
     path?: string;
     ref?: string;
     max_depth?: number;
@@ -136,7 +137,7 @@ export async function scanRepoStructure(
     filter?: string;
   },
 ): Promise<ScanResult> {
-  const { owner, repo } = requireRepo();
+  const { owner, repo } = requireRepo(args.repo);
   const warnings: string[] = [];
 
   let defaultBranch = "main";

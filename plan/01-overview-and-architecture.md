@@ -206,16 +206,16 @@ sequenceDiagram
 1. User clicks **Deploy with Vercel** on the `kodex-mcp` README (see `07-…md` §4 for the exact URL).
 2. Vercel forks the repo into the user's GitHub account and prompts for env vars inline.
 3. User pastes:
-   - `MCP_AUTH_SECRET` — generated with `openssl rand -hex 32`
-   - `GITHUB_TOKEN` — fine-grained PAT, scoped to the **one** target repo
-   - `GITHUB_REPO` — `owner/name` of the app being built
-   - `VERCEL_TOKEN` + `VERCEL_PROJECT_ID` — for the **app's** project, not this one
-   - *(optional)* `STAGING_DB_URL`, `VERCEL_TEAM_ID`, `PROTECTED_BRANCHES`
+   - `DASHBOARD_PASSWORD` — password (≥ 8 chars) to lock/unlock the `/` web console
+   - `MCP_AUTH_SECRET` — generated with `openssl rand -hex 32`, strictly for `/api/mcp`
+   - `GITHUB_TOKEN` — GitHub PAT with push/PR access to your repositories
+   - *(optional, independent)* `VERCEL_TOKEN` — auto-matches linked Vercel projects across your repositories (if omitted, Vercel tools are hidden from `tools/list`)
+   - *(optional)* `GITHUB_REPO` (default fallback), `VERCEL_PROJECT_ID` (fallback), `STAGING_DB_URL`, `VERCEL_TEAM_ID`, `PROTECTED_BRANCHES`
 4. Deploy finishes → `https://<name>.vercel.app` serves the dashboard.
 
 ### Phase 1 — Verify (≈30 seconds)
 
-5. User opens `/`. The dashboard runs live checks and shows a row per dependency:
+5. User opens `/` and unlocks the dashboard with `DASHBOARD_PASSWORD` (fail-closed if unset). The dashboard runs live checks and shows a row per dependency:
    `✅ MCP auth secret set (64 chars)` · `✅ GitHub token valid — can write to acme/storefront` · `✅ Vercel token valid — project prj_abc` · `✅ DB mode: Embedded PGlite` .
 6. Any ❌ row links to the exact fix (missing scope, wrong project id, …).
 
@@ -226,7 +226,7 @@ sequenceDiagram
    claude mcp add --transport http kodex https://<name>.vercel.app/api/mcp \
      --header "Authorization: Bearer <MCP_AUTH_SECRET>"
    ```
-8. Client reconnects → 11 tools appear.
+8. Client reconnects → `tools/list` dynamically exposes only tools for connected integrations (up to 14 tools when GitHub + Vercel + DB are all active).
 
 ### Phase 3 — Build (the loop)
 
@@ -258,7 +258,7 @@ sequenceDiagram
 | D5 | **No background jobs / no cron on the critical path.** | Can't "watch" a deployment server-side. | The polling loop lives in the **AI client's turn loop**, which is exactly where it belongs — the model decides whether to keep waiting or give up. |
 | C6 | **50 MB compressed function bundle.** | Pulling in `@octokit/rest` (full), Prisma engines, or a Postgres server would blow it. | Use `octokit`'s REST plugin only, `postgres` (porsager, ~50 KB) instead of `pg`, PGlite's WASM traced explicitly via `outputFileTracingIncludes`. Target bundle < 12 MB. |
 | C7 | **No persistent secret store.** | Nowhere to cache an OAuth refresh token. | No OAuth. A single static `MCP_AUTH_SECRET` bearer token, compared in constant time. Tokens live only in Vercel env vars. |
-| C8 | **The deployment URL is public.** Anyone who guesses it can POST to `/api/mcp`. | A naked MCP endpoint = remote code/commit execution for the internet. | Bearer auth is mandatory and fail-closed. The route checks `MCP_AUTH_SECRET` **before** `withMcpAuth` runs: unset or shorter than 32 chars → **503 `Server misconfigured`**; configured but the request's bearer is missing/wrong → **401**. It never falls open. The dashboard at `/` exposes *only* boolean health, never values. See `06-…md`. |
+| C8 | **The deployment URL is public.** Anyone who guesses it can POST to `/api/mcp`. | A naked MCP endpoint = remote code/commit execution for the internet. | Bearer auth (`MCP_AUTH_SECRET`) is mandatory and fail-closed on `/api/mcp`: unset or < 32 chars → **503 `Server misconfigured`**; wrong/missing bearer → **401**. Separately, `/` is gated by `DASHBOARD_PASSWORD` (fail-closed if unset or < 8 chars) using an `HttpOnly; SameSite=Strict` HMAC cookie. Neither password is editable from the UI. See `06-…md`. |
 | C9 | **Vercel request/response body limit (4.5 MB).** | A `read_files_batch` over a monorepo could exceed it. | Hard caps: 20 files/call, 100 KB/file after truncation, 400 KB total response, enforced *before* serialisation. |
 | C10 | **Hobby = 1 concurrent build on the app's project**, and builds are queued. | Two rapid `commit_multiple_files` calls can cancel the first deployment. | `get_preview_deployment` resolves deployments by **commit SHA**, never "latest", so a superseded build is detected as `CANCELED` rather than silently mis-reported. |
 
@@ -273,7 +273,7 @@ sequenceDiagram
 | AD-3 | **The AI never pushes to `main`.** Only `preview/*` branches + PRs. | The whole value proposition is "see it before it lands". Enforced server-side so prompt injection in repo files can't talk the model out of it. | Trusting the system prompt. |
 | AD-4 | **DB state = replayable SQL ledger**, not a live connection. | The only model that survives C1. Also gives `generate_migration_file` its input for free — the ledger *is* the migration. | Serialising a PGlite tarball to Vercel Blob (extra service, extra config, 4.5 MB body risk). |
 | AD-5 | **Dual DB mode**, embedded first. | Zero-config must actually be zero-config. Mode B exists because a preview URL with an empty DB is only half a preview. | Requiring a staging DB (kills the 1-click promise) or shelling to `supabase` CLI (no binary in the sandbox). |
-| AD-6 | **12 tools, not 90.** | The official GitHub MCP's tool list costs more tokens than most tasks. A small, composite tool set (`read_files_batch`, not `read_file`) is the product. | Proxying the official MCPs. |
+| AD-6 | **14 tools, not 90.** | The official GitHub MCP's tool list costs more tokens than most tasks. A small, composite tool set (`read_files_batch`, not `read_file`) with multi-repo discovery (`list_repos`, `create_repo`) is the product. | Proxying the official MCPs. |
 | AD-7 | **Single-tenant, env-var config.** | No DB, no auth provider, no migrations for *this* app. The user's fork *is* their account. | Multi-tenant with a Postgres user table. |
 | AD-9 | **One `ai/<ai_name>/` workspace per assistant, and nothing else.** | Multiple AIs work on the same repo. Each gets exactly two artefacts — a single rolling `handoff.md` and `db/*.sql` — so a repo worked on by Claude, Gemini and Cursor stays legible instead of accumulating dozens of `NOTES-2026-12-11-v3.md` files. Branches are namespaced the same way. | A free-form scratch directory, or shared files that two assistants race to overwrite. |
 | AD-8 | **Vercel REST API, not the Vercel CLI or `@vercel/sdk`.** | Plain `fetch` keeps the bundle tiny and makes every call auditable in `lib/vercel/client.ts`. | `@vercel/sdk` — larger, and we use 3 endpoints. |

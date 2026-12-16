@@ -1,14 +1,14 @@
-<h1 align="center">⟲ Kodex MCP</h1>
+<h1 align="center">Kodex MCP</h1>
 
 <p align="center">
-  One self-hosted MCP endpoint that closes the loop:<br>
-  <b>read repo → change code → test SQL → preview deploy → self-heal → ship</b>
+  One self-hosted multi-repo MCP endpoint that closes the loop:<br>
+  <b>list / create repo → read → branch → test SQL → commit → preview deploy → self-heal → ship</b>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
-  <img alt="12 tools" src="https://img.shields.io/badge/tools-12-brightgreen.svg">
-  <img alt="~2.7k tokens" src="https://img.shields.io/badge/schema-~2.7k%20tokens-brightgreen.svg">
+  <img alt="14 tools" src="https://img.shields.io/badge/tools-14-brightgreen.svg">
+  <img alt="<3.5k tokens" src="https://img.shields.io/badge/schema-%3C3.5k%20tokens-brightgreen.svg">
   <img alt="Vercel Hobby" src="https://img.shields.io/badge/runs%20on-Vercel%20Hobby%20(free)-black.svg">
 </p>
 
@@ -20,7 +20,7 @@ Using an AI assistant to change a real app today means five context switches per
 
 | Pain | Today |
 |---|---|
-| Read a repo | The official GitHub MCP exposes 80“100+ tools; the tool list alone costs 15“40k tokens before a single file is read. One file per call. |
+| Read a repo | The official GitHub MCP exposes 80–100+ tools; the tool list alone costs 15–40k tokens before a single file is read. One file per call. |
 | Commit changes | The AI writes a diff into chat; you copy it, save it, `git add/commit/push` by hand. |
 | See the result | You open Vercel, wait, copy the preview URL back into chat. |
 | Fix a failed build | You copy build logs out of the Vercel dashboard and paste them back into chat. |
@@ -28,7 +28,7 @@ Using an AI assistant to change a real app today means five context switches per
 
 The riskiest step — the database migration — has no safety net at all.
 
-**Kodex collapses that into one endpoint and 12 tools (~2.7k tokens of schema).** The AI drives the whole loop. You review a live preview URL and a single `migration.sql` at the end.
+**Kodex collapses that into one multi-repo endpoint and up to 14 tools (<3.5k tokens of schema).** The AI discovers or creates repos, drives the whole loop, and hands you a live preview URL and a single `migration.sql` at the end.
 
 ## What you get
 
@@ -49,27 +49,29 @@ The riskiest step — the database migration — has no safety net at all.
                                 ↓
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║  YOUR VERCEL DEPLOYMENT                                                   ║
-║  /                 Setup & Status dashboard                               ║
-║  /api/mcp          12 tools · guards · redaction                          ║
+║  /                 Locked status dashboard (DASHBOARD_PASSWORD)          ║
+║  /api/mcp          Dynamic tools/list (up to 14) · guards · redaction     ║
 ║         ┌──────────────┬──────────────┬──────────────┐                    ║
 ║         ↓              ↓              ↓              ↓                    ║
 ║   lib/github     lib/vercel       lib/db        lib/guards                ║
 ╚═════════│══════════════│══════════════│══════════════════════════════════╝
-          ↓              ↓              ├── PGlite (WASM Postgres, in-function)
+          ↓              ↓              ├── PGlite (WASM Postgres, per-repo)
    GitHub REST +   Vercel REST API      └── STAGING_DB_URL (optional)
-   Git Data API    (deployments, logs)
-          │              –²
+   Git Data API    (auto-matched)
+          │              │
           ↓              │ Vercel's Git integration builds every push
-   YOUR APP REPO ────────┘
+   YOUR APP REPOS ───────┘
 ```
 
-The loop, in 8 tool calls:
+The loop, in a few tool calls:
 
 ```
-scan_repo_structure → read_files_batch → create_branch → commit_multiple_files
+list_repos → scan_repo_structure → read_files_batch → create_branch → commit_multiple_files
    → get_preview_deployment ──┬── READY → hand the URL to you → create_or_merge_pr
                               └── ERROR → get_build_logs → fix → commit again
 ```
+
+> **Full step-by-step guide:** See [`SETUP.md`](SETUP.md) for detailed instructions on what is required vs. optional, GitHub PAT choices, Vercel auto-matching, and multi-repo workflows.
 
 ## Quick start (5 minutes)
 
@@ -80,36 +82,41 @@ Fork this repo and import it on Vercel, or use the deploy button once you have p
 ```
 https://vercel.com/new/clone?repository-url=https://github.com/<you>/kodex-mcp
   &project-name=kodex-mcp&repository-name=kodex-mcp
-  &env=MCP_AUTH_SECRET,GITHUB_TOKEN,GITHUB_REPO,VERCEL_TOKEN,VERCEL_PROJECT_ID
+  &env=DASHBOARD_PASSWORD,MCP_AUTH_SECRET,GITHUB_TOKEN,VERCEL_TOKEN
 ```
 
-### 2. Generate the shared secret
+### 2. Set the two separate passwords
+
+- **`DASHBOARD_PASSWORD`** (≥ 8 chars) — unlocks the web console at `/` via an `HttpOnly`, `SameSite=Strict` cookie.
+- **`MCP_AUTH_SECRET`** (`openssl rand -hex 32`) — authenticates AI clients on `/api/mcp`.
+
+Both are managed strictly via Vercel Environment Variables and are never editable from the UI.
 
 ```bash
 openssl rand -hex 32          # → MCP_AUTH_SECRET
 ```
 
-### 3. Create a GitHub fine-grained PAT
+### 3. Create a GitHub PAT
 
-GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate new token.
+GitHub → Settings → Developer settings → **Personal access tokens** → Generate new token.
 
 | Setting | Value |
 |---|---|
-| Repository access | **Only select repositories** → the one repo in `GITHUB_REPO` |
+| Repository access | Selected repositories (multi-repo) or all repositories (classic/broad PAT for `create_repo`) |
 | Contents | **Read and write** |
-| Metadata | **Read-only** (mandatory alongside Contents) |
+| Metadata | **Read-only** |
 | Pull requests | **Read and write** |
-| Everything else | **No access** — especially Workflows, Administration and Secrets |
+| Everything else | **No access** — especially Workflows and Secrets |
 
-### 4. (Optional) Create a Vercel token
+### 4. (Optional, independent) Create a Vercel token
 
-Vercel → Account Settings → **Tokens**, scoped to the team that owns your app's project. Set `VERCEL_TOKEN`, `VERCEL_PROJECT_ID`, and `VERCEL_TEAM_ID` if it is a team project.
+Vercel → Account Settings → **Tokens**, scoped to the team that owns your app projects. Kodex automatically matches each GitHub `owner/repo` to its linked Vercel project — no `VERCEL_PROJECT_ID` required (set `VERCEL_TEAM_ID` if projects live under a team).
 
-Leave these blank and Kodex still works — the preview tools return a clear `NOT_CONFIGURED` and you check the deployment yourself.
+Leave `VERCEL_TOKEN` blank and Kodex automatically hides the Vercel tools from `tools/list` — GitHub and database tools keep working cleanly without wasting context tokens.
 
 ### 5. Open your dashboard
 
-`https://<your-app>.vercel.app` runs 15 live checks and tells you exactly what to fix. Every red row links to the specific click path.
+`https://<your-app>.vercel.app` is locked behind `DASHBOARD_PASSWORD`. Once unlocked, it runs live checks, displays only the currently exposed tools, and gives copy-paste snippets for your AI client.
 
 ### 6. Connect your client
 
@@ -133,24 +140,26 @@ curl -s -X POST https://<your-app>.vercel.app/api/mcp \
 
 > "Scan my repo and add a dark-mode toggle on a preview branch."
 
-## The 12 tools
+## The 14 tools
 
 | Tool | What it does |
 |---|---|
+| `list_repos` | List pushable GitHub repos, auto-matched with linked Vercel projects |
+| `create_repo` | Create a new GitHub repo (with initial commit) and optionally link Vercel |
 | `scan_repo_structure` | Whole repo map in one call; prunes `node_modules`, build output, lockfiles |
 | `read_files_batch` | Up to 20 files per call, middle-truncated, line-numbered |
 | `search_code` | GitHub code search with a local-scan fallback for non-default branches |
 | `create_branch` | Safe working branch, auto-namespaced `<ai_name>/<slug>` |
 | `commit_multiple_files` | N files → **one atomic commit** (create / update / delete) |
 | `create_or_merge_pr` | Open, update, read or merge the PR (merge is opt-in) |
-| `get_preview_deployment` | Find and watch the Vercel build for a commit SHA; return the live URL |
+| `get_preview_deployment` | Find and watch the Vercel build for a commit SHA; auto-matches project by `repo` |
 | `get_build_logs` | Ranked error extraction + a classification of whether it is fixable in code |
-| `inspect_db_schema` | Compact schema digest from a sandbox seeded with your real schema |
+| `inspect_db_schema` | Compact schema digest from a per-repo isolated sandbox seeded with your schema |
 | `test_sql_query` | Run SQL safely; SQLSTATE errors come back with an actionable hint |
 | `generate_migration_file` | Ledger → ordered, coalesced, idempotent, **verified** `migration.sql` |
 | `get_setup_status` | The server's configuration, your AI identity, and the limits |
 
-`tests/schema-budget.test.ts` fails the build if the combined tool schema exceeds **3,000 tokens**. The budget is the product.
+`tests/schema-budget.test.ts` fails the build if the combined tool schema exceeds **3,500 tokens**. The budget is the product.
 
 ## Working with more than one AI
 
@@ -206,25 +215,26 @@ The compiler **coalesces** (two `ADD COLUMN`s on one table become one `ALTER TAB
 | Secret exfiltration via build logs | Every response passes through deep redaction of configured values *and* token-shaped strings. |
 | A write to `main` | Hard-refused server-side for `main`, `master`, `production`, `prod`, `develop`, `staging`, `release/*`, your repo's real default branch, and anything in `PROTECTED_BRANCHES`. |
 | Repo wipe via the Git Data API | A `base_tree` assertion in `commit.ts`, covered by a test. The one legitimate parentless commit is quarantined in a helper that takes no branch argument. |
-| Being pointed at another repo | `GITHUB_REPO` is env-only. **No tool accepts `owner` or `repo`** — asserted by a test. |
+| Repo targeting | Every `repo` argument is validated as `owner/name` via `resolveTargetRepo()`; no tool accepts arbitrary URLs or SSRF targets. |
 
 ### What it does NOT protect against
 
 - A single shared secret means anyone holding it has full tool access. **One deployment per person.** Do not share your URL + token with a teammate; they would be committing as you.
 - The in-memory rate limiter is best-effort only — Vercel runs many instances. Authentication is the real control.
-- A Vercel personal token cannot be scoped to one project. Kodex only ever issues `GET` to five endpoints, but the token could do more if it leaked. Scope it to a team containing only the one project, or omit it.
+- A Vercel personal token cannot be scoped to one project. Kodex only reads deployments/logs and (only when you call `create_repo` with `link_vercel: true`) creates a project via `POST /v10/projects`, but a leaked token could do more. Scope it to a team containing only the relevant projects, or omit it.
 
 ### Checklist
 
 ```
+[ ] DASHBOARD_PASSWORD is set (>= 8 chars) and different from MCP_AUTH_SECRET
 [ ] MCP_AUTH_SECRET is 32+ random bytes from openssl/node — not a password you invented
-[ ] GITHUB_TOKEN is a FINE-GRAINED PAT limited to ONE repo
-[ ] Its permissions are exactly: Contents RW, Metadata R, Pull requests RW
+[ ] GITHUB_TOKEN is scoped to only the repositories you want Kodex to touch
+[ ] Its permissions are Contents RW, Metadata R, Pull requests RW (no Workflows/Secrets)
 [ ] Branch protection is enabled on main in GitHub (Settings → Rules)
 [ ] ALLOW_MERGE is false (the default)
 [ ] STAGING_DB_URL, if set, points at a THROWAWAY database
 [ ] A Spend Limit is set on your Vercel account
-[ ] The dashboard at / is all green
+[ ] The dashboard at / is healthy
 [ ] You have NOT shared your MCP URL + token with anyone else
 ```
 
@@ -232,7 +242,7 @@ If the secret leaks: change `MCP_AUTH_SECRET` in Vercel and redeploy (~60s), rev
 
 ## Environment variables
 
-See [`.env.example`](.env.example) for the annotated list. The three required ones are `MCP_AUTH_SECRET`, `GITHUB_TOKEN` and `GITHUB_REPO`.
+See [`.env.example`](.env.example) for the annotated list. The core ones are `DASHBOARD_PASSWORD`, `MCP_AUTH_SECRET`, and `GITHUB_TOKEN` (with `VERCEL_TOKEN`, `GITHUB_REPO`, and `VERCEL_PROJECT_ID` optional). `tools/list` dynamically exposes only tools for integrations that are actually connected.
 
 Two worth knowing about:
 
@@ -271,7 +281,7 @@ Two worth knowing about:
 cp .env.example .env.local
 npm install
 npm run dev            # http://localhost:3000
-npm test               # 224 tests: guards, compiler, log extraction, budget
+npm test               # guards, auth, compiler, log extraction, schema budget
 npm run typecheck
 npm run mcp:inspect    # MCP Inspector against localhost:3000/api/mcp
 ```
@@ -282,7 +292,7 @@ The [`plan/`](plan/) directory contains the full design documents — architectu
 
 | Version | Theme |
 |---|---|
-| v1.0 | GitHub + Vercel + DB sandbox, 12 tools, dashboard |
+| v1.0 | Multi-repo GitHub + auto-matched Vercel + per-repo DB sandbox, dynamic 14 tools, locked dashboard |
 | v1.1 | More build-log parsers (Vite, Astro, SvelteKit, Remix); better Prisma/Drizzle bootstrap |
 | v1.2 | `run_checks` — GitHub Actions results alongside Vercel builds |
 | v1.3 | Netlify + Cloudflare Pages adapters behind the same tool names |

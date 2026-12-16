@@ -8,13 +8,13 @@ Two jobs: make the first five minutes work, and make the repo something a strang
 
 ### 1.1 Purpose
 
-The dashboard answers exactly three questions, in order:
+The dashboard is gated behind `DASHBOARD_PASSWORD` (fail-closed if unset or < 8 chars). Once unlocked, it answers three questions in order:
 
 1. **Is it working?** — live health checks against the real APIs, not just "is the env var present".
 2. **Why isn't it working?** — a specific remediation for each failure, with the exact click path.
-3. **How do I connect?** — copy-paste config for every major MCP client.
+3. **How do I connect?** — copy-paste config for every major MCP client, plus the exact active tool list exposed on `/api/mcp`.
 
-It is a React Server Component. Checks run on the server, in parallel, on every load. No client-side data fetching, no secret ever crosses the wire.
+It is a React Server Component. Checks run on the server, in parallel, on every unlocked load, with a **Re-run checks** button to refresh on demand.
 
 ### 1.2 Layout
 
@@ -254,9 +254,9 @@ components/CopyButton.tsx    'use client' — navigator.clipboard with a fallbac
 ```
 
 - Every check returns `{ id, label, level: "ok"|"warn"|"error"|"info", detail, fix?, docUrl? }`.
-- `unlocked` is derived **only** from a valid `kodex_ui` cookie, which is only ever set by the `unlockDashboard` Server Action. There is no query-string path.
+- `unlocked` is derived **only** from a valid `kodex_ui` cookie keyed on `DASHBOARD_PASSWORD`, which is only ever set by the `unlockDashboard` Server Action. There is no query-string path, and `/` stays fail-closed until `DASHBOARD_PASSWORD` (≥ 8 chars) is set and entered.
 - The page sets `Cache-Control: no-store`; the layout sets `Referrer-Policy: no-referrer`.
-- Rotating `MCP_AUTH_SECRET` invalidates every existing cookie for free, because the cookie value is an HMAC keyed on the secret.
+- Rotating `DASHBOARD_PASSWORD` invalidates every existing cookie for free, because the cookie value is an HMAC keyed on `DASHBOARD_PASSWORD`. `MCP_AUTH_SECRET` is strictly for `/api/mcp`.
 - No client-side state beyond the active tab. No analytics, no third-party scripts, no fonts from a CDN (self-hosted via `next/font`) — a self-hosted security tool should make zero outbound requests from the browser.
 - Dark-first, single column, max-width 900 px. Readable on a phone, because people will check this from one.
 
@@ -274,14 +274,14 @@ https://vercel.com/new/clone
   &demo-title=Kodex%20MCP
   &demo-description=Self-hosted%20unified%20MCP%20server%20for%20GitHub%20%2B%20Vercel%20%2B%20database%20previews
   &demo-url=https%3A%2F%2Fkodex-mcp-demo.vercel.app
-  &env=MCP_AUTH_SECRET,GITHUB_TOKEN,GITHUB_REPO,VERCEL_TOKEN,VERCEL_PROJECT_ID
+  &env=DASHBOARD_PASSWORD,MCP_AUTH_SECRET,GITHUB_TOKEN,VERCEL_TOKEN
   &envDescription=Kodex%20needs%20a%20shared%20secret%2C%20a%20GitHub%20fine-grained%20PAT%2C%20the%20repo%20to%20operate%20on%2C%20and%20(optionally)%20a%20Vercel%20token%20for%20preview%20builds
   &envLink=https%3A%2F%2Fgithub.com%2F<owner>%2Fkodex-mcp%23environment-variables
 ```
 
 Markdown badge for the README:
 ```markdown
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2F<owner>%2Fkodex-mcp&project-name=kodex-mcp&repository-name=kodex-mcp&env=MCP_AUTH_SECRET,GITHUB_TOKEN,GITHUB_REPO,VERCEL_TOKEN,VERCEL_PROJECT_ID&envDescription=Shared%20secret%2C%20GitHub%20fine-grained%20PAT%2C%20target%20repo%2C%20and%20Vercel%20token&envLink=https%3A%2F%2Fgithub.com%2F<owner>%2Fkodex-mcp%23environment-variables)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2F<owner>%2Fkodex-mcp&project-name=kodex-mcp&repository-name=kodex-mcp&env=DASHBOARD_PASSWORD,MCP_AUTH_SECRET,GITHUB_TOKEN,VERCEL_TOKEN&envDescription=Dashboard%20password%2C%20MCP%20bearer%20secret%2C%20GitHub%20PAT%2C%20and%20optional%20Vercel%20token&envLink=https%3A%2F%2Fgithub.com%2F<owner>%2Fkodex-mcp%23environment-variables)
 ```
 
 Notes:

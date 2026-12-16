@@ -11,17 +11,17 @@ export function ConfigTabs({ snippets }: { snippets: Snippet[] }) {
   if (!current) return null;
 
   return (
-    <div className="px-4 py-4">
-      <div className="mb-3 flex flex-wrap gap-1.5">
+    <div className="p-4">
+      <div className="mb-3 flex flex-wrap gap-1 border-b border-[var(--color-border)] pb-2.5">
         {snippets.map((s) => (
           <button
             key={s.id}
             type="button"
             onClick={() => setActive(s.id)}
-            className={`rounded-md px-2.5 py-1 text-xs transition-colors ${
+            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
               s.id === current.id
-                ? "bg-[var(--color-raised)] text-[var(--color-fg)] border border-[var(--color-accent)]"
-                : "border border-transparent text-[var(--color-muted)] hover:text-[var(--color-fg)]"
+                ? "bg-white/[0.08] text-[var(--color-fg)]"
+                : "text-[var(--color-muted)] hover:bg-white/[0.04] hover:text-[var(--color-fg)]"
             }`}
           >
             {s.label}
@@ -29,17 +29,17 @@ export function ConfigTabs({ snippets }: { snippets: Snippet[] }) {
         ))}
       </div>
 
-      <div className="relative rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
-        <div className="absolute right-2 top-2">
-          <CopyButton value={current.body} label="copy snippet" />
+      <div className="relative rounded-md border border-[var(--color-border)] bg-[var(--color-bg)]">
+        <div className="absolute right-2.5 top-2.5">
+          <CopyButton value={current.body} label="Copy" />
         </div>
-        <pre className="overflow-x-auto p-3 pr-24 font-mono text-[0.72rem] leading-relaxed text-[var(--color-fg)]">
+        <pre className="overflow-x-auto p-3.5 pr-20 font-mono text-[0.72rem] leading-relaxed text-zinc-200">
           <code>{current.body}</code>
         </pre>
       </div>
 
       {current.note ? (
-        <p className="mt-2 text-xs leading-relaxed text-[var(--color-muted)]">{current.note}</p>
+        <p className="mt-2.5 text-xs leading-relaxed text-[var(--color-muted)]">{current.note}</p>
       ) : null}
     </div>
   );

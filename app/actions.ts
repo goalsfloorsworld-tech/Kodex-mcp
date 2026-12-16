@@ -1,30 +1,34 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { UI_COOKIE, constantTimeEqual, unlockCookieValue } from "@/lib/checks/unlock";
+import { MIN_DASHBOARD_PASSWORD_LEN } from "@/lib/config/runtime";
 
 export type UnlockState = { error?: string; ok?: boolean };
 
 /**
- * Dashboard unlock, as a POST form backed by a Server Action.
+ * Dashboard login, as a POST form backed by a Server Action.
  *
- * Deliberately NOT `?token=…`: a secret in a query string leaks through browser
- * history, Referer headers, Vercel access logs, corporate TLS inspection, and
- * every screenshot anyone takes of a status page. A cookie set from a POST body
- * avoids all five — the secret appears once, in a body that is not logged.
+ * Authenticated strictly against DASHBOARD_PASSWORD (completely separate from
+ * MCP_AUTH_SECRET). Deliberately NOT `?token=…`: a secret in a query string
+ * leaks through browser history, Referer headers, Vercel access logs,
+ * corporate TLS inspection, and screenshots.
  */
 export async function unlockDashboard(
   _prev: UnlockState,
   formData: FormData,
 ): Promise<UnlockState> {
-  const supplied = String(formData.get("secret") ?? "");
-  const actual = process.env.MCP_AUTH_SECRET ?? "";
+  const supplied = String(formData.get("password") ?? "");
+  const actual = process.env.DASHBOARD_PASSWORD ?? "";
 
-  if (!actual || actual.length < 32) {
-    return { error: "This server has no MCP_AUTH_SECRET set, so there is nothing to unlock." };
+  if (!actual || actual.length < MIN_DASHBOARD_PASSWORD_LEN) {
+    return {
+      error: `DASHBOARD_PASSWORD is not configured (minimum ${MIN_DASHBOARD_PASSWORD_LEN} characters). Set it in Vercel Environment Variables and redeploy.`,
+    };
   }
-  if (!supplied) return { error: "Enter the secret." };
-  if (!constantTimeEqual(supplied, actual)) return { error: "Incorrect secret." };
+  if (!supplied) return { error: "Enter the dashboard password." };
+  if (!constantTimeEqual(supplied, actual)) return { error: "Incorrect password." };
 
   const store = await cookies();
   store.set(UI_COOKIE, unlockCookieValue(actual), {
@@ -34,10 +38,16 @@ export async function unlockDashboard(
     path: "/",
     maxAge: 60 * 60 * 8,
   });
+  revalidatePath("/");
   return { ok: true };
 }
 
 export async function lockDashboard(): Promise<void> {
   const store = await cookies();
   store.delete(UI_COOKIE);
+  revalidatePath("/");
+}
+
+export async function refreshDashboard(): Promise<void> {
+  revalidatePath("/");
 }

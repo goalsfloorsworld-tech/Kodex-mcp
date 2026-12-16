@@ -1,11 +1,23 @@
 import type { ReactNode } from "react";
 
-export function Card({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
+export function Card({
+  title,
+  right,
+  children,
+  className = "",
+}: {
+  title: string;
+  right?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] overflow-hidden">
-      <header className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[var(--color-border)]">
-        <h2 className="text-sm font-semibold tracking-wide text-[var(--color-fg)]">{title}</h2>
-        {right ? <div className="text-xs text-[var(--color-muted)]">{right}</div> : null}
+    <section
+      className={`overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] ${className}`}
+    >
+      <header className="flex items-center justify-between gap-3 border-b border-[var(--color-border)] px-4 py-3">
+        <h2 className="text-xs font-medium tracking-wide text-[var(--color-fg)]">{title}</h2>
+        {right ? <div className="text-[0.72rem] text-[var(--color-muted)]">{right}</div> : null}
       </header>
       <div className="divide-y divide-[var(--color-border)]">{children}</div>
     </section>
@@ -14,21 +26,43 @@ export function Card({ title, right, children }: { title: string; right?: ReactN
 
 export function Code({ children }: { children: ReactNode }) {
   return (
-    <code className="font-mono text-[0.78rem] rounded bg-[var(--color-raised)] px-1.5 py-0.5 text-[var(--color-fg)]">
+    <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[0.75rem] text-[var(--color-fg)]">
       {children}
     </code>
   );
 }
 
-export function Badge({ tone, children }: { tone: "ok" | "warn" | "err" | "muted"; children: ReactNode }) {
-  const colors: Record<string, string> = {
-    ok: "text-[var(--color-ok)] border-[var(--color-ok)]",
-    warn: "text-[var(--color-warn)] border-[var(--color-warn)]",
-    err: "text-[var(--color-err)] border-[var(--color-err)]",
-    muted: "text-[var(--color-muted)] border-[var(--color-border)]",
+export function Badge({
+  tone,
+  children,
+}: {
+  tone: "ok" | "warn" | "err" | "muted";
+  children: ReactNode;
+}) {
+  const styles: Record<string, { wrap: string; dot: string }> = {
+    ok: {
+      wrap: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300",
+      dot: "bg-emerald-400",
+    },
+    warn: {
+      wrap: "border-amber-500/25 bg-amber-500/10 text-amber-300",
+      dot: "bg-amber-400",
+    },
+    err: {
+      wrap: "border-red-500/25 bg-red-500/10 text-red-300",
+      dot: "bg-red-400",
+    },
+    muted: {
+      wrap: "border-white/10 bg-white/[0.04] text-[var(--color-muted)]",
+      dot: "bg-zinc-500",
+    },
   };
+  const s = styles[tone] ?? styles.muted!;
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[0.7rem] font-medium ${colors[tone]}`}>
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[0.7rem] font-medium ${s.wrap}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} aria-hidden />
       {children}
     </span>
   );

@@ -24,6 +24,7 @@ function isSearchable(path: string): boolean {
 export async function searchCode(
   gh: GH,
   args: {
+    repo?: string;
     query: string;
     path_filter?: string;
     extension?: string;
@@ -32,7 +33,7 @@ export async function searchCode(
     ref?: string;
   },
 ): Promise<{ method: string; query: string; total: number; shown: number; results: SearchResult[]; note: string; warnings?: string[] }> {
-  const { owner, repo } = requireRepo();
+  const { owner, repo } = requireRepo(args.repo);
   const max = Math.min(args.max_results ?? 15, LIMITS.SEARCH_MAX_RESULTS);
   const ctxLines = Math.min(args.context_lines ?? 2, 5);
 
@@ -84,11 +85,11 @@ export async function searchCode(
  */
 async function fallbackScan(
   gh: GH,
-  args: { query: string; path_filter?: string; extension?: string; ref?: string },
+  args: { repo?: string; query: string; path_filter?: string; extension?: string; ref?: string },
   max: number,
   ctxLines: number,
 ) {
-  const { owner, repo } = requireRepo();
+  const { owner, repo } = requireRepo(args.repo);
   const ref = args.ref;
 
   let headSha: string;

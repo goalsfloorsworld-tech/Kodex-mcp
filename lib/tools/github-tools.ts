@@ -1,24 +1,74 @@
 import { z } from "zod";
 import { LIMITS } from "@/lib/config/constants";
 import { env } from "@/lib/config/env";
-import { ghClient } from "@/lib/github/client";
 import { createBranch } from "@/lib/github/branch";
+import { ghClient, resolveTargetRepo } from "@/lib/github/client";
 import { commitMultipleFiles } from "@/lib/github/commit";
 import { readFilesBatch } from "@/lib/github/files";
 import { createOrMergePr } from "@/lib/github/pr";
+import { createRepo, listRepos } from "@/lib/github/repos";
 import { searchCode } from "@/lib/github/search";
 import { scanRepoStructure } from "@/lib/github/tree";
-import { applyBranchPrefix, isBareProtectedName, resolveIdentity } from "@/lib/mcp/identity";
 import { isProtectedBranch } from "@/lib/guards/branches";
+import { applyBranchPrefix, isBareProtectedName, resolveIdentity } from "@/lib/mcp/identity";
 import { fail, failFrom, ok } from "@/lib/mcp/respond";
+
+const repoField = z.string().optional().describe("Target repo 'owner/name'. Call list_repos first if unsure.");
+
+export const listReposTool = {
+  name: "list_repos",
+  config: {
+    title: "List Repositories",
+    description:
+      "List GitHub repos with push access, auto-matched against linked Vercel projects. Call first when working across multiple repos.",
+    inputSchema: z.object({
+      include_vercel: z.boolean().default(true).describe("Auto-match Vercel projects when VERCEL_TOKEN is set."),
+    }),
+  },
+  handler: async (args: { include_vercel?: boolean }) => {
+    try {
+      return ok(await listRepos(ghClient(), args));
+    } catch (e) {
+      return failFrom(e, "list_repos");
+    }
+  },
+};
+
+export const createRepoTool = {
+  name: "create_repo",
+  config: {
+    title: "Create Repository",
+    description:
+      "Create a new GitHub repo (with initial commit) and optionally link a new Vercel project. Never deletes repos.",
+    inputSchema: z.object({
+      name: z.string().min(1).max(100).regex(/^[a-zA-Z0-9._-]+$/, "Use letters, digits, '.', '_' or '-'."),
+      description: z.string().max(350).optional(),
+      private: z.boolean().default(true),
+      auto_init: z.boolean().default(true).describe("Create initial README + default branch so branch/commit tools work immediately."),
+      link_vercel: z.boolean().default(false).describe("Also create & link a Vercel project (if VERCEL_TOKEN is set)."),
+      framework: z.string().max(40).optional().describe("Optional Vercel framework preset, e.g. 'nextjs', 'vite', 'astro'."),
+    }),
+  },
+  handler: async (args: {
+    name: string; description?: string; private?: boolean;
+    auto_init?: boolean; link_vercel?: boolean; framework?: string;
+  }) => {
+    try {
+      return ok(await createRepo(ghClient(), args));
+    } catch (e) {
+      return failFrom(e, "create_repo");
+    }
+  },
+};
 
 export const scanRepoStructureTool = {
   name: "scan_repo_structure",
   config: {
     title: "Scan Repo Structure",
     description:
-      "Map the repository in one call. Call this FIRST on any task. Prunes node_modules, build output and lockfiles; always shows ai/ and schema directories.",
+      "Map a repository in one call. Prunes node_modules, build output and lockfiles; always shows ai/ and schema dirs.",
     inputSchema: z.object({
+      repo: repoField,
       path: z.string().default("").describe("Subdirectory to scan. Empty = repo root."),
       ref: z.string().optional().describe("Branch, tag or SHA. Defaults to the default branch."),
       max_depth: z.number().int().min(1).max(12).default(6),
@@ -27,11 +77,13 @@ export const scanRepoStructureTool = {
     }),
   },
   handler: async (args: {
-    path?: string; ref?: string; max_depth?: number; include_sizes?: boolean; filter?: string;
+    repo?: string; path?: string; ref?: string; max_depth?: number; include_sizes?: boolean; filter?: string;
   }) => {
     try {
-      const result = await scanRepoStructure(ghClient(), args);
-      return ok({ repo: env.GITHUB_REPO, ...result });
+      const gh = ghClient();
+      const target = await resolveTargetRepo(args.repo, gh);
+      const result = await scanRepoStructure(gh, { ...args, repo: target.fullName });
+      return ok({ repo: target.fullName, ...result });
     } catch (e) {
       return failFrom(e, "scan_repo_structure");
     }
@@ -43,23 +95,26 @@ export const readFilesBatchTool = {
   config: {
     title: "Read Files (batch)",
     description:
-      "Read up to 20 files in ONE call so you can reason across them. Always batch. .env.example is readable; .env and key files are blocked.",
+      "Read up to 20 files in ONE call. Always batch. .env.example is readable; .env and key files are blocked.",
     inputSchema: z.object({
+      repo: repoField,
       paths: z.array(z.string()).min(1).max(LIMITS.BATCH_MAX_FILES)
         .describe("Repo-relative paths. Batch everything you need in ONE call."),
       ref: z.string().optional().describe("Branch/tag/SHA. Use your working branch after committing."),
       max_bytes_per_file: z.number().int().min(500).max(200_000).default(LIMITS.FILE_MAX_BYTES),
       line_range: z.record(z.string(), z.tuple([z.number().int(), z.number().int()])).optional()
         .describe("Per-path [start,end], e.g. {'app/page.tsx':[40,120]}. 1-indexed, inclusive."),
-      include_line_numbers: z.boolean().default(true).describe("Prefix lines with 'N→' so you can cite lines."),
+      include_line_numbers: z.boolean().default(true).describe("Prefix lines with 'N→'."),
     }),
   },
   handler: async (args: {
-    paths: string[]; ref?: string; max_bytes_per_file?: number;
+    repo?: string; paths: string[]; ref?: string; max_bytes_per_file?: number;
     line_range?: Record<string, [number, number]>; include_line_numbers?: boolean;
   }) => {
     try {
-      return ok(await readFilesBatch(ghClient(), args) as unknown as Record<string, unknown>);
+      const gh = ghClient();
+      const target = await resolveTargetRepo(args.repo, gh);
+      return ok({ repo: target.fullName, ...await readFilesBatch(gh, { ...args, repo: target.fullName }) });
     } catch (e) {
       return failFrom(e, "read_files_batch");
     }
@@ -71,22 +126,25 @@ export const searchCodeTool = {
   config: {
     title: "Search Code",
     description:
-      "Find where a symbol, string, route or table name lives. Cheaper than scanning and reading. Falls back to a local scan if GitHub's index is unavailable.",
+      "Find where a symbol, route or table name lives. Falls back to a local scan if GitHub's index is unavailable.",
     inputSchema: z.object({
+      repo: repoField,
       query: z.string().min(2).describe("Literal text, e.g. 'createServerClient'."),
       path_filter: z.string().optional().describe("Restrict to a directory, e.g. 'app/api'."),
-      extension: z.string().optional().describe("Extension without the dot, e.g. 'ts'."),
+      extension: z.string().optional().describe("Extension without dot, e.g. 'ts'."),
       max_results: z.number().int().min(1).max(LIMITS.SEARCH_MAX_RESULTS).default(15),
       context_lines: z.number().int().min(0).max(5).default(2),
-      ref: z.string().optional().describe("Branch for the fallback scan; GitHub indexes only the default branch."),
+      ref: z.string().optional().describe("Branch for fallback scan; GitHub indexes default branch only."),
     }),
   },
   handler: async (args: {
-    query: string; path_filter?: string; extension?: string;
+    repo?: string; query: string; path_filter?: string; extension?: string;
     max_results?: number; context_lines?: number; ref?: string;
   }) => {
     try {
-      return ok(await searchCode(ghClient(), args) as unknown as Record<string, unknown>);
+      const gh = ghClient();
+      const target = await resolveTargetRepo(args.repo, gh);
+      return ok({ repo: target.fullName, ...await searchCode(gh, { ...args, repo: target.fullName }) });
     } catch (e) {
       return failFrom(e, "search_code");
     }
@@ -98,18 +156,19 @@ export const createBranchTool = {
   config: {
     title: "Create Branch",
     description:
-      "Open a safe working branch. ALWAYS the first write operation. A bare slug gets your own '<ai_name>/' prefix ('add-billing' -> 'claude/add-billing') so several AIs never collide.",
+      "Open a safe working branch. Bare slugs get '<ai_name>/' prefix ('add-billing' -> 'claude/add-billing') so AIs never collide.",
     inputSchema: z.object({
+      repo: repoField,
       branch: z.string().min(1).max(200)
         .describe("Name or slug. Without a '<prefix>/' it becomes '<ai_name>/<slug>'."),
-      ai_name: z.string().max(32).optional().describe("Override the detected AI identity."),
-      from_ref: z.string().optional().describe("Base branch or SHA. Defaults to DEFAULT_BASE_BRANCH."),
+      ai_name: z.string().max(32).optional().describe("Override detected AI identity."),
+      from_ref: z.string().optional().describe("Base branch or SHA. Defaults to repo default branch."),
       if_exists: z.enum(["reuse", "fail", "reset"]).default("reuse")
-        .describe("reuse = continue (normal); fail = error; reset = force-move (DESTROYS commits)."),
+        .describe("reuse = continue; fail = error; reset = force-move (DESTROYS commits)."),
     }),
   },
   handler: async (
-    args: { branch: string; ai_name?: string; from_ref?: string; if_exists?: "reuse" | "fail" | "reset" },
+    args: { repo?: string; branch: string; ai_name?: string; from_ref?: string; if_exists?: "reuse" | "fail" | "reset" },
     ctx?: unknown,
   ) => {
     try {
@@ -125,13 +184,16 @@ export const createBranchTool = {
         );
       }
 
+      const gh = ghClient();
+      const target = await resolveTargetRepo(args.repo, gh);
       const branch = applyBranchPrefix(args.branch, identity);
-      const result = await createBranch(ghClient(), { ...args, branch });
+      const result = await createBranch(gh, { ...args, repo: target.fullName, branch });
       return ok({
+        repo: target.fullName,
         ...result,
         ai_name: identity.name,
         workspace: identity.workspace,
-        next_step: `Commit your changes to '${result.branch}' with commit_multiple_files, and keep your rolling summary at ${identity.handoff}.`,
+        next_step: `Commit your changes to '${result.branch}' in '${target.fullName}' with commit_multiple_files, and keep your rolling summary at ${identity.handoff}.`,
       });
     } catch (e) {
       return failFrom(e, "create_branch");
@@ -144,8 +206,9 @@ export const commitMultipleFilesTool = {
   config: {
     title: "Commit Multiple Files",
     description:
-      "Write N files (create/update/delete) as ONE atomic Git commit. Batch all your edits: one commit per logical change, not one per file. Refuses protected branches and files containing secrets.",
+      "Write N files in ONE atomic Git commit. Refuses protected branches, CI workflows, and secret material.",
     inputSchema: z.object({
+      repo: repoField,
       branch: z.string().describe("Target branch. MUST NOT be a protected branch."),
       message: z.string().min(3).max(500).describe("First line <= 72 chars, imperative mood."),
       files: z.array(z.object({
@@ -156,24 +219,26 @@ export const commitMultipleFilesTool = {
         mode: z.enum(["100644", "100755"]).default("100644").describe("100755 for executables."),
       })).min(1).max(LIMITS.COMMIT_MAX_FILES),
       expected_head_sha: z.string().optional()
-        .describe("Optimistic lock: refuse if the branch moved past this SHA."),
-      ai_name: z.string().max(32).optional().describe("Override the detected AI identity."),
+        .describe("Optimistic lock: refuse if branch moved past this SHA."),
+      ai_name: z.string().max(32).optional().describe("Override detected AI identity."),
     }),
   },
   handler: async (
     args: {
-      branch: string; message: string; expected_head_sha?: string; ai_name?: string;
+      repo?: string; branch: string; message: string; expected_head_sha?: string; ai_name?: string;
       files: Array<{ path: string; content?: string; operation?: "upsert" | "delete"; encoding?: "utf-8" | "base64"; mode?: "100644" | "100755" }>;
     },
     ctx?: unknown,
   ) => {
     try {
       const identity = resolveIdentity(args.ai_name, ctx);
-      const result = await commitMultipleFiles(ghClient(), args, {
+      const gh = ghClient();
+      const target = await resolveTargetRepo(args.repo, gh);
+      const result = await commitMultipleFiles(gh, { ...args, repo: target.fullName }, {
         aiName: identity.name,
         workspaceRoot: env.AI_WORKSPACE_DIR,
       });
-      return ok({ ...result, ai_name: identity.name } as unknown as Record<string, unknown>);
+      return ok({ repo: target.fullName, ...result, ai_name: identity.name } as unknown as Record<string, unknown>);
     } catch (e) {
       return failFrom(e, "commit_multiple_files");
     }
@@ -185,27 +250,30 @@ export const createOrMergePrTool = {
   config: {
     title: "Create or Merge PR",
     description:
-      "Open the pull request for review, update its body, or merge it. Merging requires ALLOW_MERGE=true; by default the human merges. 'create' is idempotent.",
+      "Open, update, read or merge a pull request. Merging requires ALLOW_MERGE=true; by default the human merges.",
     inputSchema: z.object({
+      repo: repoField,
       action: z.enum(["create", "update", "merge", "get"]).default("create"),
       branch: z.string().describe("Head branch (your working branch)."),
-      base: z.string().optional().describe("Defaults to DEFAULT_BASE_BRANCH."),
+      base: z.string().optional().describe("Defaults to repo default branch."),
       title: z.string().max(200).optional(),
       body: z.string().max(60_000).optional()
-        .describe("Markdown: what changed, the preview URL, migration SQL in a <details> block."),
+        .describe("Markdown: what changed, preview URL, migration SQL in a <details> block."),
       draft: z.boolean().default(false),
-      pr_number: z.number().int().optional().describe("For update/merge/get when the branch is ambiguous."),
+      pr_number: z.number().int().optional().describe("For update/merge/get when branch is ambiguous."),
       merge_method: z.enum(["squash", "merge", "rebase"]).default("squash"),
       delete_branch_after_merge: z.boolean().default(true),
     }),
   },
   handler: async (args: {
-    action?: "create" | "update" | "merge" | "get"; branch: string; base?: string;
+    repo?: string; action?: "create" | "update" | "merge" | "get"; branch: string; base?: string;
     title?: string; body?: string; draft?: boolean; pr_number?: number;
     merge_method?: "squash" | "merge" | "rebase"; delete_branch_after_merge?: boolean;
   }) => {
     try {
-      return ok(await createOrMergePr(ghClient(), args) as unknown as Record<string, unknown>);
+      const gh = ghClient();
+      const target = await resolveTargetRepo(args.repo, gh);
+      return ok({ repo: target.fullName, ...await createOrMergePr(gh, { ...args, repo: target.fullName }) } as unknown as Record<string, unknown>);
     } catch (e) {
       return failFrom(e, "create_or_merge_pr");
     }

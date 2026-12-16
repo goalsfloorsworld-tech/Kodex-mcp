@@ -1,6 +1,7 @@
 import { LIMITS } from "@/lib/config/constants";
 import { env } from "@/lib/config/env";
-import { requireProjectId, sleep, vercelFetch } from "@/lib/vercel/client";
+import { resolveTargetRepo } from "@/lib/github/client";
+import { resolveVercelProjectId, sleep, vercelFetch } from "@/lib/vercel/client";
 
 export type ReadyState =
   | "QUEUED" | "INITIALIZING" | "BUILDING" | "READY" | "ERROR" | "CANCELED" | "BLOCKED";
@@ -41,11 +42,24 @@ export function slugifyBranch(branch: string): string {
     .replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 63);
 }
 
+async function resolveProjectForCall(
+  opts: { repo?: string; projectId?: string },
+  deadline: number,
+): Promise<string> {
+  if (opts.projectId?.trim()) return opts.projectId.trim();
+  if (opts.repo?.trim()) return resolveVercelProjectId(opts.repo.trim(), undefined, deadline);
+  if (env.GITHUB_TOKEN) {
+    const target = await resolveTargetRepo(undefined);
+    return resolveVercelProjectId(target.fullName, undefined, deadline);
+  }
+  return resolveVercelProjectId("", undefined, deadline);
+}
+
 /** Find the deployment for a commit SHA (preferred) or the newest on a branch. */
 export async function findDeployment(
-  opts: { commit_sha?: string; branch?: string; deadline: number },
+  opts: { repo?: string; projectId?: string; commit_sha?: string; branch?: string; deadline: number },
 ): Promise<{ chosen: VercelDeployment | null; supersededReady: VercelDeployment | null }> {
-  const projectId = requireProjectId();
+  const projectId = await resolveProjectForCall(opts, opts.deadline);
   const query: Record<string, string | number> = { projectId, limit: 10 };
   if (opts.commit_sha) query.sha = opts.commit_sha;
   else if (opts.branch) query.branch = opts.branch;
@@ -78,9 +92,13 @@ export async function getDeployment(id: string, deadline: number): Promise<Verce
 }
 
 /** How many consecutive builds failed on this branch — the real self-heal budget signal. */
-export async function failedDeploymentsOnBranch(branch: string, deadline: number): Promise<number> {
+export async function failedDeploymentsOnBranch(
+  branch: string,
+  deadline: number,
+  opts: { repo?: string; projectId?: string } = {},
+): Promise<number> {
   try {
-    const projectId = requireProjectId();
+    const projectId = await resolveProjectForCall(opts, deadline);
     const res = await vercelFetch<{ deployments?: VercelDeployment[] }>("/v7/deployments", {
       query: { projectId, branch, state: "ERROR", limit: 10 },
       deadline,
@@ -156,6 +174,7 @@ function terminalPayload(d: VercelDeployment, branch?: string): PreviewPayload {
 }
 
 export async function watchPreviewDeployment(args: {
+  repo?: string;
   commit_sha?: string;
   branch?: string;
   wait_seconds?: number;
@@ -177,7 +196,7 @@ export async function watchPreviewDeployment(args: {
 
     if (!found) {
       const { chosen, supersededReady } = await findDeployment({
-        commit_sha: args.commit_sha, branch: args.branch, deadline: callDeadline,
+        repo: args.repo, commit_sha: args.commit_sha, branch: args.branch, deadline: callDeadline,
       });
       if (chosen && stateOf(chosen) === "CANCELED" && supersededReady) {
         return {

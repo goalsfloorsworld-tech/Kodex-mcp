@@ -8,13 +8,14 @@ import { resolveMode } from "@/lib/db/mode";
 import { type Sandbox, buildSandbox, explainPgError } from "@/lib/db/pglite";
 import { type Runner, introspectRunner } from "@/lib/db/runner";
 import { stagingSql } from "@/lib/db/staging";
+import type { GH, RepoRef } from "@/lib/github/client";
 import { assertSqlAllowed, classifyStatement, isDestructive, splitStatements } from "@/lib/guards/sql";
-import type { GH } from "@/lib/github/client";
 import { ToolError } from "@/lib/mcp/errors";
 
 export type SessionContext = {
   mode: "embedded_pglite" | "staging_postgres";
   sessionId: string;
+  repoFullName: string;
   ledger: Ledger;
   run: Runner;
   sandbox?: Sandbox;
@@ -23,31 +24,31 @@ export type SessionContext = {
 };
 
 /**
- * Rebuild a session.
+ * Rebuild a session, strictly isolated per target repository.
  *
  * A sandbox session is not a live database; it is
  *   replay( shims + baseline@repo_ref + ledger[0..n] )
- * Deterministic, portable across serverless instances, and the ledger IS the
- * migration — generate_migration_file is a pure function of it.
  */
 export async function openSession(
   gh: GH | null,
-  args: { session_id?: string; ref?: string },
+  args: { session_id?: string; ref?: string; target?: RepoRef | null },
 ): Promise<SessionContext> {
   const mode = resolveMode();
   const sessionId = args.session_id?.trim() || newSessionId();
+  const target = args.target ?? null;
+  const repoFullName = target?.fullName ?? "local";
 
-  // Tier 2 (warm /tmp cache) -> Tier 1 (orphan branch) -> fresh.
-  let ledger = await readCachedLedger(sessionId);
-  if (!ledger && gh) ledger = await loadLedger(gh, sessionId).catch(() => null);
+  // Tier 2 (per-repo warm /tmp cache) -> Tier 1 (target repo orphan branch) -> fresh.
+  let ledger = await readCachedLedger(sessionId, repoFullName);
+  if (!ledger && gh && target) ledger = await loadLedger(gh, target, sessionId).catch(() => null);
 
   const ref = args.ref ?? "HEAD";
   let bootstrapWarnings: string[] = [];
   let baselineSql = "";
   let bootstrapSource = "none";
 
-  if (gh) {
-    const discovered = await discoverSchema(gh, ref);
+  if (gh && target) {
+    const discovered = await discoverSchema(gh, ref, target);
     baselineSql = discovered.sql;
     bootstrapWarnings = discovered.warnings;
     bootstrapSource = discovered.files.length
@@ -55,9 +56,12 @@ export async function openSession(
       : "none";
 
     if (!ledger) {
-      ledger = emptyLedger(sessionId, ref, {
-        kind: discovered.kind, files: discovered.files, sha: discovered.sha,
-      });
+      ledger = emptyLedger(
+        sessionId,
+        ref,
+        { kind: discovered.kind, files: discovered.files, sha: discovered.sha },
+        repoFullName,
+      );
     } else if (ledger.baseline.sha !== discovered.sha) {
       bootstrapWarnings.push(
         "The repository schema changed since this session started. The baseline was reloaded; your recorded statements were kept.",
@@ -65,13 +69,13 @@ export async function openSession(
       ledger.baseline = { kind: discovered.kind, files: discovered.files, sha: discovered.sha };
     }
   } else if (!ledger) {
-    ledger = emptyLedger(sessionId, ref, { kind: "none", files: [], sha: "empty" });
+    ledger = emptyLedger(sessionId, ref, { kind: "none", files: [], sha: "empty" }, repoFullName);
   }
 
   if (mode === "staging_postgres") {
     const sql = stagingSql();
     return {
-      mode, sessionId, ledger,
+      mode, sessionId, repoFullName, ledger,
       run: introspectRunner.fromPostgres(sql),
       bootstrapWarnings, bootstrapSource,
     };
@@ -79,13 +83,13 @@ export async function openSession(
 
   const replay = ledger.entries.filter((e) => e.ok && e.kind !== "query").map((e) => e.sql);
   const sandbox = await buildSandbox({
-    key: `${sessionId}:${ledgerHash(ledger)}`,
+    key: `${repoFullName}:${sessionId}:${ledgerHash(ledger)}`,
     baselineSql,
     replay,
   });
 
   return {
-    mode, sessionId, ledger, sandbox,
+    mode, sessionId, repoFullName, ledger, sandbox,
     run: introspectRunner.fromSandbox(sandbox),
     bootstrapWarnings, bootstrapSource,
   };
@@ -125,8 +129,6 @@ export async function runStatements(
     assertSqlAllowed(raw);
 
     const kind = classifyStatement(raw);
-    // On a REAL database, destructive statements default to rollback. The sandbox
-    // is disposable, so it needs no such protection.
     const forcedRollback =
       ctx.mode === "staging_postgres" && isDestructive(raw) && args.rollback !== false;
     const rollback = args.rollback === true || forcedRollback;
@@ -166,7 +168,7 @@ export async function runStatements(
       });
       if (record && kind !== "query") appendToLedger(ctx.ledger, raw, kind, false, info);
       abortedAfter = i;
-      break; // Later statements almost always depend on this one.
+      break;
     }
   }
 
@@ -194,7 +196,11 @@ function appendToLedger(
   ledger.entries.push(entry);
 }
 
-export async function persistSession(gh: GH | null, ctx: SessionContext): Promise<string[]> {
+export async function persistSession(
+  gh: GH | null,
+  target: RepoRef | null,
+  ctx: SessionContext,
+): Promise<string[]> {
   const warnings: string[] = [];
 
   if (shouldCompact(ctx.ledger)) {
@@ -205,9 +211,9 @@ export async function persistSession(gh: GH | null, ctx: SessionContext): Promis
 
   await writeCachedLedger(ctx.ledger);
 
-  if (gh) {
+  if (gh && target) {
     try {
-      await saveLedger(gh, ctx.ledger);
+      await saveLedger(gh, target, ctx.ledger);
     } catch (e) {
       warnings.push(
         `Could not persist the session ledger to GitHub (${e instanceof Error ? e.message : String(e)}). The session still works on this instance but may not survive a cold start.`,

@@ -1,5 +1,5 @@
 import { env } from "@/lib/config/env";
-import { type GH, repoDefaultBranch, requireRepo } from "@/lib/github/client";
+import { type GH, type RepoRef, repoDefaultBranch, requireRepo } from "@/lib/github/client";
 import { assertBranchAllowed, assertValidBranchName } from "@/lib/guards/branches";
 import { ToolError, httpStatus, toToolError } from "@/lib/mcp/errors";
 
@@ -25,8 +25,8 @@ export type PrPayload = {
   next_step: string;
 };
 
-async function findOpenPr(gh: GH, head: string) {
-  const { owner, repo } = requireRepo();
+async function findOpenPr(gh: GH, target: RepoRef, head: string) {
+  const { owner, repo } = target;
   const { data } = await gh.rest.pulls.list({
     owner, repo, state: "open", head: `${owner}:${head}`, per_page: 5,
   });
@@ -36,6 +36,7 @@ async function findOpenPr(gh: GH, head: string) {
 export async function createOrMergePr(
   gh: GH,
   args: {
+    repo?: string;
     action?: PrAction;
     branch: string;
     base?: string;
@@ -47,13 +48,14 @@ export async function createOrMergePr(
     delete_branch_after_merge?: boolean;
   },
 ): Promise<PrPayload> {
-  const { owner, repo } = requireRepo();
+  const target = requireRepo(args.repo);
+  const { owner, repo } = target;
   const action = args.action ?? "create";
-  const defaultBranch = await repoDefaultBranch(gh);
+  const defaultBranch = await repoDefaultBranch(gh, target);
 
   // The HEAD branch must never be protected; the BASE normally is.
   const head = assertBranchAllowed(args.branch, defaultBranch);
-  const base = assertValidBranchName(args.base?.trim() || env.DEFAULT_BASE_BRANCH);
+  const base = assertValidBranchName(args.base?.trim() || defaultBranch || env.DEFAULT_BASE_BRANCH);
 
   if (base === head) {
     throw new ToolError("VALIDATION", "Base and head are the same branch.",
@@ -82,7 +84,7 @@ export async function createOrMergePr(
 
   const resolveNumber = async (): Promise<number> => {
     if (args.pr_number) return args.pr_number;
-    const found = await findOpenPr(gh, head);
+    const found = await findOpenPr(gh, target, head);
     if (!found) {
       throw new ToolError("NOT_FOUND", `No open pull request found for "${head}".`,
         'Call create_or_merge_pr with action:"create" first, or pass pr_number.');
@@ -97,7 +99,7 @@ export async function createOrMergePr(
   }
 
   if (action === "create") {
-    const existing = await findOpenPr(gh, head);
+    const existing = await findOpenPr(gh, target, head);
     if (existing) {
       const { data } = await gh.rest.pulls.get({ owner, repo, pull_number: existing.number });
       return {

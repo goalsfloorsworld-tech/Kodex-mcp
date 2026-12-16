@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { LIMITS } from "@/lib/config/constants";
 import { env } from "@/lib/config/env";
-import { type GH, pMap, requireRepo } from "@/lib/github/client";
+import { type GH, type RepoRef, pMap, requireRepo } from "@/lib/github/client";
 import { globToRegExp } from "@/lib/github/tree";
 
 export type SchemaSource = {
@@ -30,8 +30,8 @@ const PROBES: Probe[] = [
   { kind: "prisma_schema", match: (p) => /^prisma\/schema\.prisma$/.test(p) },
 ];
 
-export async function discoverSchema(gh: GH, ref: string): Promise<SchemaSource> {
-  const { owner, repo } = requireRepo();
+export async function discoverSchema(gh: GH, ref: string, target?: RepoRef): Promise<SchemaSource> {
+  const { owner, repo } = target ?? requireRepo();
   const warnings: string[] = [];
 
   let paths: string[] = [];

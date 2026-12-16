@@ -2,13 +2,13 @@
 
 import { useState } from "react";
 
-export function CopyButton({ value, label = "copy" }: { value: string; label?: string }) {
+export function CopyButton({ value, label = "Copy" }: { value: string; label?: string }) {
   const [done, setDone] = useState(false);
 
   return (
     <button
       type="button"
-      className="rounded-md border border-[var(--color-border)] bg-[var(--color-raised)] px-2.5 py-1 text-[0.7rem] font-medium text-[var(--color-muted)] transition-colors hover:text-[var(--color-fg)] hover:border-[var(--color-accent)]"
+      className="rounded border border-[var(--color-border)] bg-[var(--color-raised)] px-2.5 py-1 text-[0.7rem] font-medium text-[var(--color-muted)] transition-colors hover:border-white/20 hover:text-[var(--color-fg)] active:scale-[0.98]"
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(value);
@@ -24,7 +24,7 @@ export function CopyButton({ value, label = "copy" }: { value: string; label?: s
         setTimeout(() => setDone(false), 1600);
       }}
     >
-      {done ? "copied ✓" : label}
+      {done ? "Copied" : label}
     </button>
   );
 }

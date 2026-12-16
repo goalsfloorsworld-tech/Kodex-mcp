@@ -1,11 +1,11 @@
 import { LEDGER_BRANCH, SKIP_CI } from "@/lib/config/constants";
 import { env } from "@/lib/config/env";
-import { type GH, repoDefaultBranch, requireRepo } from "@/lib/github/client";
+import { type GH, type RepoRef, repoDefaultBranch, requireRepo } from "@/lib/github/client";
 import { assertBranchAllowed, assertValidBranchName } from "@/lib/guards/branches";
 import { ToolError, httpStatus, toToolError } from "@/lib/mcp/errors";
 
-export async function resolveRefSha(gh: GH, ref: string): Promise<string> {
-  const { owner, repo } = requireRepo();
+export async function resolveRefSha(gh: GH, ref: string, target?: RepoRef): Promise<string> {
+  const { owner, repo } = target ?? requireRepo();
   try {
     const { data } = await gh.rest.git.getRef({ owner, repo, ref: `heads/${ref}` });
     return data.object.sha;
@@ -22,8 +22,8 @@ export async function resolveRefSha(gh: GH, ref: string): Promise<string> {
   }
 }
 
-export async function branchHeadSha(gh: GH, branch: string): Promise<string | null> {
-  const { owner, repo } = requireRepo();
+export async function branchHeadSha(gh: GH, branch: string, target?: RepoRef): Promise<string | null> {
+  const { owner, repo } = target ?? requireRepo();
   try {
     const { data } = await gh.rest.git.getRef({ owner, repo, ref: `heads/${branch}` });
     return data.object.sha;
@@ -35,7 +35,7 @@ export async function branchHeadSha(gh: GH, branch: string): Promise<string | nu
 
 export async function createBranch(
   gh: GH,
-  args: { branch: string; from_ref?: string; if_exists?: "reuse" | "fail" | "reset" },
+  args: { repo?: string; branch: string; from_ref?: string; if_exists?: "reuse" | "fail" | "reset" },
 ): Promise<{
   branch: string;
   created: boolean;
@@ -43,15 +43,16 @@ export async function createBranch(
   head_sha: string;
   compare_url: string;
 }> {
-  const { owner, repo } = requireRepo();
-  const defaultBranch = await repoDefaultBranch(gh);
+  const target = requireRepo(args.repo);
+  const { owner, repo } = target;
+  const defaultBranch = await repoDefaultBranch(gh, target);
 
   const branch = assertBranchAllowed(args.branch, defaultBranch);
-  const fromRef = args.from_ref?.trim() || env.DEFAULT_BASE_BRANCH;
+  const fromRef = args.from_ref?.trim() || defaultBranch || env.DEFAULT_BASE_BRANCH;
   const ifExists = args.if_exists ?? "reuse";
 
-  const baseSha = await resolveRefSha(gh, fromRef);
-  const existing = await branchHeadSha(gh, branch);
+  const baseSha = await resolveRefSha(gh, fromRef, target);
+  const existing = await branchHeadSha(gh, branch, target);
 
   if (existing) {
     if (ifExists === "fail") {
@@ -108,8 +109,8 @@ export async function createBranch(
  * keeps its hard base_tree invariant for every normal commit.
  * ──────────────────────────────────────────────────────────────────────────── */
 
-export async function ensureLedgerBranch(gh: GH): Promise<void> {
-  const { owner, repo } = requireRepo();
+export async function ensureLedgerBranch(gh: GH, target?: RepoRef): Promise<void> {
+  const { owner, repo } = target ?? requireRepo();
 
   try {
     await gh.rest.git.getRef({ owner, repo, ref: `heads/${LEDGER_BRANCH}` });

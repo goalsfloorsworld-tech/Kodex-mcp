@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { LEDGER_BRANCH, LIMITS, SKIP_CI } from "@/lib/config/constants";
 import { env } from "@/lib/config/env";
-import { type GH, requireRepo } from "@/lib/github/client";
 import { ensureLedgerBranch } from "@/lib/github/branch";
-import { httpStatus } from "@/lib/mcp/errors";
+import { type GH, type RepoRef } from "@/lib/github/client";
 import type { SqlKind } from "@/lib/guards/sql";
+import { httpStatus } from "@/lib/mcp/errors";
 
 export type LedgerOp =
   | "create_table" | "add_column" | "drop_column" | "drop_table" | "create_index"
@@ -26,6 +29,7 @@ export type Ledger = {
   v: 1;
   session_id: string;
   created_at: string;
+  repo_full_name: string;
   repo_ref: string;
   baseline: { kind: string; files: string[]; sha: string };
   entries: LedgerEntry[];
@@ -36,12 +40,17 @@ export function newSessionId(): string {
   return `s_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function ledgerPath(sessionId: string): string {
-  return `.kodex/sessions/${sessionId}.json`;
+export function repoNamespaceSlug(repoFullName = "local"): string {
+  return repoFullName.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "__") || "local";
+}
+
+export function ledgerPath(sessionId: string, repoFullName = "local"): string {
+  return `.kodex/sessions/${repoNamespaceSlug(repoFullName)}/${sessionId}.json`;
 }
 
 export function ledgerHash(l: Ledger): string {
   return createHash("sha256")
+    .update(l.repo_full_name)
     .update(l.baseline.sha)
     .update(String(l.entries.filter((e) => e.ok).length))
     .update(l.entries.filter((e) => e.ok).map((e) => e.sql).join(";"))
@@ -49,11 +58,17 @@ export function ledgerHash(l: Ledger): string {
     .slice(0, 16);
 }
 
-export function emptyLedger(sessionId: string, repoRef: string, baseline: Ledger["baseline"]): Ledger {
+export function emptyLedger(
+  sessionId: string,
+  repoRef: string,
+  baseline: Ledger["baseline"],
+  repoFullName = "local",
+): Ledger {
   return {
     v: 1,
     session_id: sessionId,
     created_at: new Date().toISOString(),
+    repo_full_name: repoFullName,
     repo_ref: repoRef,
     baseline,
     entries: [],
@@ -115,8 +130,8 @@ export function unquote(id: string): string {
 
 type StoredFile = { sha: string; content: string };
 
-async function readLedgerFile(gh: GH, path: string): Promise<StoredFile | null> {
-  const { owner, repo } = requireRepo();
+async function readLedgerFile(gh: GH, target: RepoRef, path: string): Promise<StoredFile | null> {
+  const { owner, repo } = target;
   try {
     const res = await gh.rest.repos.getContent({ owner, repo, path, ref: LEDGER_BRANCH });
     const d = res.data as { sha?: string; content?: string; encoding?: string };
@@ -128,32 +143,33 @@ async function readLedgerFile(gh: GH, path: string): Promise<StoredFile | null> 
   }
 }
 
-export async function loadLedger(gh: GH, sessionId: string): Promise<Ledger | null> {
+export async function loadLedger(gh: GH, target: RepoRef, sessionId: string): Promise<Ledger | null> {
   try {
-    const file = await readLedgerFile(gh, ledgerPath(sessionId));
+    const file = await readLedgerFile(gh, target, ledgerPath(sessionId, target.fullName));
     if (!file) return null;
     const parsed = JSON.parse(file.content) as Ledger;
-    return parsed?.v === 1 ? parsed : null;
+    if (parsed?.v !== 1) return null;
+    if (parsed.repo_full_name && parsed.repo_full_name.toLowerCase() !== target.fullName.toLowerCase()) {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
 }
 
 /**
- * Persist the ledger to the orphan `kodex/sessions` branch.
+ * Persist the ledger to the orphan `kodex/sessions` branch of the target repo.
  *
  * Every automated commit message ends with [skip ci] so Vercel and GitHub
- * Actions never build ledger noise. On Hobby that matters twice over: builds
- * are serialised, and a ledger build could cancel the preview build the model
- * is waiting on. The orphan branch is not deployed at all; [skip ci] covers the
- * fallback path and any CI provider watching all refs.
+ * Actions never build ledger noise.
  */
-export async function saveLedger(gh: GH, ledger: Ledger): Promise<void> {
-  const { owner, repo } = requireRepo();
-  await ensureLedgerBranch(gh);
+export async function saveLedger(gh: GH, target: RepoRef, ledger: Ledger): Promise<void> {
+  const { owner, repo } = target;
+  await ensureLedgerBranch(gh, target);
 
-  const path = ledgerPath(ledger.session_id);
-  const existing = await readLedgerFile(gh, path).catch(() => null);
+  const path = ledgerPath(ledger.session_id, target.fullName);
+  const existing = await readLedgerFile(gh, target, path).catch(() => null);
   const content = Buffer.from(JSON.stringify(ledger, null, 1), "utf8").toString("base64");
 
   await gh.rest.repos.createOrUpdateFileContents({
@@ -169,17 +185,24 @@ export async function saveLedger(gh: GH, ledger: Ledger): Promise<void> {
 
 /* ───────────────────────── tier 2: /tmp warm cache ───────────────────────── */
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
-
 const CACHE_DIR = join(tmpdir(), "kodex");
 
-export async function readCachedLedger(sessionId: string): Promise<Ledger | null> {
+export function cacheFilePath(sessionId: string, repoFullName = "local"): string {
+  return join(CACHE_DIR, repoNamespaceSlug(repoFullName), `${sessionId}.json`);
+}
+
+export async function readCachedLedger(
+  sessionId: string,
+  repoFullName = "local",
+): Promise<Ledger | null> {
   try {
-    const raw = await readFile(join(CACHE_DIR, `${sessionId}.json`), "utf8");
+    const raw = await readFile(cacheFilePath(sessionId, repoFullName), "utf8");
     const parsed = JSON.parse(raw) as Ledger;
-    return parsed?.v === 1 ? parsed : null;
+    if (parsed?.v !== 1) return null;
+    if (parsed.repo_full_name && parsed.repo_full_name.toLowerCase() !== repoFullName.toLowerCase()) {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -188,8 +211,9 @@ export async function readCachedLedger(sessionId: string): Promise<Ledger | null
 /** Fire-and-forget. A cache miss costs time, never correctness. */
 export async function writeCachedLedger(ledger: Ledger): Promise<void> {
   try {
-    await mkdir(CACHE_DIR, { recursive: true });
-    await writeFile(join(CACHE_DIR, `${ledger.session_id}.json`), JSON.stringify(ledger), "utf8");
+    const file = cacheFilePath(ledger.session_id, ledger.repo_full_name);
+    await mkdir(join(CACHE_DIR, repoNamespaceSlug(ledger.repo_full_name)), { recursive: true });
+    await writeFile(file, JSON.stringify(ledger), "utf8");
   } catch {
     /* ignore */
   }
@@ -200,4 +224,4 @@ export function shouldCompact(ledger: Ledger): boolean {
 }
 
 export const LEDGER_BRANCH_NAME = LEDGER_BRANCH;
-export const LEDGER_ENABLED = () => Boolean(env.GITHUB_TOKEN && env.GITHUB_REPO);
+export const LEDGER_ENABLED = () => Boolean(env.GITHUB_TOKEN);

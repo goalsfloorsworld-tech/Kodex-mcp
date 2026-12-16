@@ -1,19 +1,20 @@
 import { z } from "zod";
 import { LIMITS, SECRET_PATH_PATTERNS } from "@/lib/config/constants";
 import { env } from "@/lib/config/env";
+import { getActiveToolNames, resolveRuntimeConfig } from "@/lib/config/runtime";
 import { resolveMode } from "@/lib/db/mode";
-import { ghClient, repoDefaultBranch } from "@/lib/github/client";
+import { ghClient, listPushableRepos, parseRepoRef, repoDefaultBranch } from "@/lib/github/client";
 import { protectedPatterns } from "@/lib/guards/branches";
 import { resolveIdentity } from "@/lib/mcp/identity";
 import { failFrom, ok } from "@/lib/mcp/respond";
-import { vercelConfigured } from "@/lib/vercel/client";
+import { getVercelRepoProjectMap } from "@/lib/vercel/client";
 
 export const getSetupStatusTool = {
   name: "get_setup_status",
   config: {
     title: "Get Setup Status",
     description:
-      "Discover this server's configuration, your own AI identity and workspace, and the operating limits. Call once at the start of a session, or whenever a tool returns NOT_CONFIGURED.",
+      "Discover server configuration, multi-repo mode, your AI identity, and limits. Call once per session or on NOT_CONFIGURED.",
     inputSchema: z.object({
       deep: z.boolean().default(false)
         .describe("true = also make live API calls to validate tokens (slower, ~2s)."),
@@ -21,42 +22,64 @@ export const getSetupStatusTool = {
   },
   handler: async (args: { deep?: boolean }, ctx?: unknown) => {
     try {
+      const config = resolveRuntimeConfig();
       const identity = resolveIdentity(undefined, ctx);
       const mode = resolveMode();
       const warnings: string[] = [];
 
-      let repo: Record<string, unknown> = { full_name: env.GITHUB_REPO, configured: Boolean(env.GITHUB_REPO) };
+      const github: Record<string, unknown> = {
+        connected: config.capabilities.githubConnected,
+        mode: "multi-repo",
+        default_repo_fallback: env.GITHUB_REPO,
+      };
       let defaultBranch: string | undefined;
 
-      if (args.deep && env.GITHUB_TOKEN && env.GITHUB_REPO) {
+      if (args.deep && config.capabilities.githubConnected) {
         try {
           const gh = ghClient();
-          defaultBranch = await repoDefaultBranch(gh);
-          const [owner, name] = env.GITHUB_REPO.split("/");
-          const { data } = await gh.rest.repos.get({ owner: owner!, repo: name! });
-          repo = {
-            full_name: data.full_name,
-            default_branch: data.default_branch,
-            private: data.private,
-            permissions: {
-              contents: data.permissions?.push ? "write" : "read",
-              pull_requests: data.permissions?.push ? "write" : "read",
-            },
-          };
-          if (!data.permissions?.push) {
-            warnings.push("The GitHub token has read-only access; commits will fail. Set Contents to Read and write.");
+          const pushable = await listPushableRepos(gh);
+          github.accessible_repos_count = pushable.length;
+          if (config.repoParts) {
+            const target = parseRepoRef(config.repoParts.owner + "/" + config.repoParts.repo);
+            if (target) defaultBranch = await repoDefaultBranch(gh, target);
+          } else if (pushable.length === 1 && pushable[0]) {
+            github.auto_selected_repo = pushable[0].full_name;
+            defaultBranch = pushable[0].default_branch;
+          }
+          if (pushable.length === 0) {
+            warnings.push("GITHUB_TOKEN is valid, but has push access to 0 repositories.");
           }
         } catch (e) {
           warnings.push(`GitHub check failed: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
 
-      if (!vercelConfigured()) {
-        warnings.push("VERCEL_TOKEN is not set. Preview tools are unavailable; GitHub and database tools still work.");
+      const vercel: Record<string, unknown> = {
+        connected: config.capabilities.vercelConnected,
+        mode: "auto-match-by-repo",
+        default_project_fallback: env.VERCEL_PROJECT_ID,
+        team_id: env.VERCEL_TEAM_ID ? "(set)" : undefined,
+      };
+
+      if (args.deep && config.capabilities.vercelConnected) {
+        try {
+          const map = await getVercelRepoProjectMap();
+          vercel.linked_projects_matched = map.size;
+        } catch (e) {
+          warnings.push(`Vercel check failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+
+      if (!config.capabilities.githubConnected) {
+        warnings.push("GITHUB_TOKEN is not set. GitHub tools are hidden.");
+      }
+      if (!config.capabilities.vercelConnected) {
+        warnings.push("VERCEL_TOKEN is not set. Preview tools are hidden; GitHub and database tools still work.");
       }
 
       return ok({
         server: { name: "kodex-mcp", version: "1.0.0" },
+        active_tools: getActiveToolNames(config),
         ai: {
           name: identity.name,
           source: identity.source,
@@ -66,15 +89,12 @@ export const getSetupStatusTool = {
           convention:
             `Keep exactly ONE rolling summary at ${identity.handoff} (rewrite it in place, <=150 lines) and put generated migrations in ${identity.dbDir}. Never create a second .md log.`,
         },
-        repo,
-        vercel: {
-          configured: vercelConfigured(),
-          project_id: env.VERCEL_PROJECT_ID,
-          team_id: env.VERCEL_TEAM_ID ? "(set)" : undefined,
-        },
+        github,
+        vercel,
         db: {
           mode,
-          staging_configured: Boolean(env.STAGING_DB_URL),
+          available: config.capabilities.dbToolsAvailable,
+          staging_configured: config.capabilities.stagingDbConfigured,
           schema_source_override: env.SCHEMA_SOURCE,
         },
         policy: {

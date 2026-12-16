@@ -1,17 +1,10 @@
 import type { Check } from "@/lib/checks";
 
-const ICON: Record<Check["level"], string> = {
-  ok: "✅",
-  warn: "⚠️",
-  error: "❌",
-  info: "○",
-};
-
-const TONE: Record<Check["level"], string> = {
-  ok: "text-[var(--color-ok)]",
-  warn: "text-[var(--color-warn)]",
-  error: "text-[var(--color-err)]",
-  info: "text-[var(--color-muted)]",
+const DOT: Record<Check["level"], string> = {
+  ok: "bg-emerald-400",
+  warn: "bg-amber-400",
+  error: "bg-red-400",
+  info: "bg-zinc-600",
 };
 
 export function CheckRow({ check, unlocked }: { check: Check; unlocked: boolean }) {
@@ -22,24 +15,30 @@ export function CheckRow({ check, unlocked }: { check: Check; unlocked: boolean 
   return (
     <div className="px-4 py-3">
       <div className="flex items-start gap-3">
-        <span className={`mt-0.5 shrink-0 ${TONE[check.level]}`} aria-hidden>
-          {ICON[check.level]}
-        </span>
+        <span
+          className={`mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full ${DOT[check.level]}`}
+          aria-hidden
+        />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="text-sm font-medium">{check.label}</span>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <span className="text-[0.8125rem] font-medium text-[var(--color-fg)]">{check.label}</span>
             {detail ? (
-              <span className="font-mono text-xs text-[var(--color-muted)] break-all">{detail}</span>
+              <span className="font-mono text-[0.72rem] text-[var(--color-muted)] break-all">{detail}</span>
             ) : null}
           </div>
           {check.fix ? (
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-muted)]">
-              <span className="text-[var(--color-accent)]">Fix:</span> {check.fix}
+              {check.fix}
               {check.docUrl ? (
                 <>
                   {" "}
-                  <a className="underline underline-offset-2 hover:text-[var(--color-fg)]" href={check.docUrl} rel="noreferrer noopener" target="_blank">
-                    open
+                  <a
+                    className="text-[var(--color-fg)] underline decoration-white/25 underline-offset-4 hover:decoration-white/60"
+                    href={check.docUrl}
+                    rel="noreferrer noopener"
+                    target="_blank"
+                  >
+                    Open settings ↗
                   </a>
                 </>
               ) : null}

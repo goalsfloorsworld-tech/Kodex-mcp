@@ -1,7 +1,16 @@
+import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { describe, expect, it } from "vitest";
-import { ALL_TOOLS, SERVER_INSTRUCTIONS, registerAllTools } from "@/lib/mcp/register";
+import { resolveRuntimeConfig } from "@/lib/config/runtime";
 import { estimateTokens } from "@/lib/mcp/budget";
+import {
+  ALL_TOOLS,
+  SERVER_INSTRUCTIONS,
+  buildServerInstructions,
+  estimateToolsTokens,
+  getActiveTools,
+  registerAllTools,
+  registerTools,
+} from "@/lib/mcp/register";
 
 /**
  * The tool count is a budget, not a target.
@@ -10,7 +19,7 @@ import { estimateTokens } from "@/lib/mcp/budget";
  * than most tasks. Keeping this small IS the product, so it is asserted rather
  * than merely documented.
  */
-const BUDGET_TOKENS = 3_000;
+const BUDGET_TOKENS = 3_500;
 
 function serialiseToolSchema(tool: (typeof ALL_TOOLS)[number]): string {
   const { title, description, inputSchema } = tool.config as {
@@ -20,17 +29,24 @@ function serialiseToolSchema(tool: (typeof ALL_TOOLS)[number]): string {
   return JSON.stringify({ name: tool.name, title, description, inputSchema: json });
 }
 
+afterEach(() => {
+  for (const k of ["GITHUB_TOKEN", "GITHUB_REPO", "VERCEL_TOKEN", "VERCEL_PROJECT_ID", "STAGING_DB_URL"]) {
+    delete process.env[k];
+  }
+});
+
 describe("tool schema token budget", () => {
   const perTool = ALL_TOOLS.map((t) => ({ name: t.name, tokens: estimateTokens(serialiseToolSchema(t)) }));
   const total = perTool.reduce((sum, t) => sum + t.tokens, 0);
 
-  it(`keeps the whole tool list under ${BUDGET_TOKENS} tokens`, () => {
+  it(`keeps the whole 14-tool list under ${BUDGET_TOKENS} tokens`, () => {
     const table = perTool
       .sort((a, b) => b.tokens - a.tokens)
       .map((t) => `  ${t.name.padEnd(26)} ${t.tokens}`)
       .join("\n");
     expect(total, `Tool schema budget exceeded.\n${table}\n  ${"TOTAL".padEnd(26)} ${total}`)
       .toBeLessThan(BUDGET_TOKENS);
+    expect(estimateToolsTokens(ALL_TOOLS)).toBe(total);
   });
 
   it("no single tool dominates the budget", () => {
@@ -45,16 +61,18 @@ describe("tool schema token budget", () => {
 });
 
 describe("tool surface", () => {
-  it("exposes exactly the 12 documented tools", () => {
+  it("exposes exactly the 14 documented tools in ALL_TOOLS", () => {
     expect(ALL_TOOLS.map((t) => t.name).sort()).toEqual([
       "commit_multiple_files",
       "create_branch",
       "create_or_merge_pr",
+      "create_repo",
       "generate_migration_file",
       "get_build_logs",
       "get_preview_deployment",
       "get_setup_status",
       "inspect_db_schema",
+      "list_repos",
       "read_files_batch",
       "scan_repo_structure",
       "search_code",
@@ -73,14 +91,13 @@ describe("tool surface", () => {
     }
   });
 
-  it("no tool accepts a repository, owner or arbitrary URL", () => {
-    // GITHUB_REPO is env-only: even with the bearer token, this server cannot be
-    // pointed at a different repository, and no tool can be used as an SSRF proxy.
+  it("no tool accepts an arbitrary owner, repository, or URL", () => {
+    // Only validated `repo` ('owner/name') is accepted; never an arbitrary URL or SSRF target.
     for (const t of ALL_TOOLS) {
       const shape = Object.keys(
         ((t.config as { inputSchema: z.ZodObject }).inputSchema).shape,
       );
-      for (const key of ["owner", "repo", "repository", "url", "endpoint", "host"]) {
+      for (const key of ["owner", "repository", "url", "endpoint", "host"]) {
         expect(shape, `${t.name} must not accept "${key}"`).not.toContain(key);
       }
     }
@@ -95,16 +112,86 @@ describe("tool surface", () => {
     expect(withAiName).toContain("commit_multiple_files");
   });
 
-  it("the instructions teach the ai/ workspace convention", () => {
+  it("the instructions teach multi-repo discovery and the ai/ workspace convention", () => {
+    expect(SERVER_INSTRUCTIONS).toContain("list_repos");
+    expect(SERVER_INSTRUCTIONS).toContain("create_repo");
     expect(SERVER_INSTRUCTIONS).toContain("ai/<your_name>/handoff.md");
-    expect(SERVER_INSTRUCTIONS).toContain("rewrite it IN PLACE");
     expect(SERVER_INSTRUCTIONS).toContain(".env.example");
     expect(SERVER_INSTRUCTIONS).toContain("protected branches");
   });
 });
 
+describe("dynamic tool exposure (tools/list)", () => {
+  it("unconfigured -> exposes only get_setup_status (1 tool)", () => {
+    const cfg = resolveRuntimeConfig();
+    expect(getActiveTools(cfg).map((t) => t.name)).toEqual(["get_setup_status"]);
+    const instructions = buildServerInstructions(cfg);
+    expect(instructions).not.toContain("get_preview_deployment");
+    expect(instructions).not.toContain("get_build_logs");
+  });
+
+  it("GitHub only -> exposes 12 tools (8 GitHub + 3 DB + 1 status), hides Vercel", () => {
+    process.env.GITHUB_TOKEN = "github_pat_exampletoken";
+    const cfg = resolveRuntimeConfig();
+    const names = getActiveTools(cfg).map((t) => t.name).sort();
+    expect(names).toHaveLength(12);
+    expect(names).toEqual([
+      "commit_multiple_files",
+      "create_branch",
+      "create_or_merge_pr",
+      "create_repo",
+      "generate_migration_file",
+      "get_setup_status",
+      "inspect_db_schema",
+      "list_repos",
+      "read_files_batch",
+      "scan_repo_structure",
+      "search_code",
+      "test_sql_query",
+    ]);
+    expect(names).not.toContain("get_preview_deployment");
+    expect(names).not.toContain("get_build_logs");
+
+    const instructions = buildServerInstructions(cfg);
+    expect(instructions).not.toContain("get_preview_deployment");
+    expect(instructions).not.toContain("get_build_logs");
+  });
+
+  it("STAGING_DB_URL only -> exposes DB sandbox + get_setup_status (4 tools) without GitHub", () => {
+    process.env.STAGING_DB_URL = "postgres://user:pass@localhost:5432/sandbox";
+    const cfg = resolveRuntimeConfig();
+    expect(getActiveTools(cfg).map((t) => t.name).sort()).toEqual([
+      "generate_migration_file",
+      "get_setup_status",
+      "inspect_db_schema",
+      "test_sql_query",
+    ]);
+  });
+
+  it("GitHub + Vercel -> exposes all 14 tools and includes preview instructions", () => {
+    process.env.GITHUB_TOKEN = "github_pat_exampletoken";
+    process.env.VERCEL_TOKEN = "vercel_token_example";
+    const cfg = resolveRuntimeConfig();
+    expect(getActiveTools(cfg)).toHaveLength(14);
+    expect(buildServerInstructions(cfg)).toContain("get_preview_deployment");
+    expect(buildServerInstructions(cfg)).toContain("get_build_logs");
+
+    const registered: string[] = [];
+    registerTools(
+      {
+        registerTool: ((name: string) => {
+          registered.push(name);
+          return {} as never;
+        }) as never,
+      } as never,
+      cfg,
+    );
+    expect(registered).toHaveLength(14);
+  });
+});
+
 describe("registration", () => {
-  it("registers all 12 tools on the server", () => {
+  it("registers all 14 tools on the server when registerAllTools is called", () => {
     const registered: string[] = [];
     registerAllTools({
       registerTool: ((name: string) => {

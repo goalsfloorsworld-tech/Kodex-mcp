@@ -1,19 +1,19 @@
 @import "tailwindcss";
 
 @theme {
-  --color-bg:      oklch(0.17 0.012 265);
-  --color-panel:   oklch(0.215 0.014 265);
-  --color-raised:  oklch(0.26 0.015 265);
-  --color-border:  oklch(0.30 0.016 265);
-  --color-fg:      oklch(0.95 0.004 265);
-  --color-muted:   oklch(0.68 0.012 265);
-  --color-ok:      oklch(0.74 0.16 152);
-  --color-warn:    oklch(0.81 0.14 85);
-  --color-err:     oklch(0.67 0.19 25);
-  --color-accent:  oklch(0.72 0.15 250);
+  --color-bg:      #09090b;
+  --color-panel:   #0f0f12;
+  --color-raised:  #18181b;
+  --color-border:  rgba(255, 255, 255, 0.09);
+  --color-fg:      #fafafa;
+  --color-muted:   #a1a1aa;
+  --color-ok:      #34d399;
+  --color-warn:    #fbbf24;
+  --color-err:     #f87171;
+  --color-accent:  #e4e4e7;
 
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
 }
 
 html {
@@ -25,8 +25,9 @@ body {
   color: var(--color-fg);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 ::selection {
-  background: color-mix(in oklch, var(--color-accent) 35%, transparent);
+  background: rgba(255, 255, 255, 0.16);
 }

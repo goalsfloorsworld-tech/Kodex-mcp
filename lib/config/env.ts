@@ -9,8 +9,9 @@ import { z } from "zod";
  */
 const EnvSchema = z.object({
   MCP_AUTH_SECRET: z.string().min(32, "Use at least 32 chars: openssl rand -hex 32"),
+  DASHBOARD_PASSWORD: z.string().min(8, "Use at least 8 chars"),
   GITHUB_TOKEN: z.string().min(20),
-  GITHUB_REPO: z.string().regex(/^[\w.-]+\/[\w.-]+$/, "Expected owner/repo"),
+  GITHUB_REPO: z.string().regex(/^[\w.-]+\/[\w.-]+$/, "Expected owner/repo").optional(),
 
   VERCEL_TOKEN: z.string().min(20).optional(),
   VERCEL_PROJECT_ID: z.string().optional(),
@@ -52,6 +53,7 @@ function raw(key: string): string | undefined {
  */
 export const env = {
   get MCP_AUTH_SECRET() { return raw("MCP_AUTH_SECRET"); },
+  get DASHBOARD_PASSWORD() { return raw("DASHBOARD_PASSWORD"); },
   get GITHUB_TOKEN() { return raw("GITHUB_TOKEN"); },
   get GITHUB_REPO() { return raw("GITHUB_REPO"); },
   get VERCEL_TOKEN() { return raw("VERCEL_TOKEN"); },
@@ -72,12 +74,14 @@ export const env = {
   get VERBOSE() { return raw("KODEX_VERBOSE") === "1"; },
 };
 
-/** `owner/repo` split, or null when unset/malformed. */
-export function repoParts(): { owner: string; repo: string } | null {
-  const full = env.GITHUB_REPO;
+/** `owner/repo` split from explicit override or optional GITHUB_REPO fallback, or null. */
+export function repoParts(repoOverride?: string): { owner: string; repo: string } | null {
+  const full = repoOverride?.trim() || env.GITHUB_REPO;
   if (!full) return null;
-  const [owner, repo] = full.split("/");
-  if (!owner || !repo) return null;
+  const parts = full.split("/");
+  if (parts.length !== 2) return null;
+  const [owner, repo] = parts;
+  if (!owner || !repo || !/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(repo)) return null;
   return { owner, repo };
 }
 
@@ -88,6 +92,7 @@ export function repoParts(): { owner: string; repo: string } | null {
 export function secretPairs(): Array<[name: string, value: string]> {
   const names = [
     "MCP_AUTH_SECRET",
+    "DASHBOARD_PASSWORD",
     "GITHUB_TOKEN",
     "VERCEL_TOKEN",
     "STAGING_DB_URL",

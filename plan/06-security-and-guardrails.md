@@ -467,23 +467,15 @@ The rate limiter is explicitly **best-effort**: Vercel may run many instances, s
 
 ---
 
-## 9. Dashboard disclosure policy
+## 9. Dashboard authentication & disclosure policy
 
-`/` is a **public URL**. Rules for what it may render:
+`/` is completely gated by `DASHBOARD_PASSWORD` (ENV-only, minimum 8 characters, never editable from the UI, and strictly separate from `MCP_AUTH_SECRET`).
 
-| Allowed | Forbidden |
-|---|---|
-| ✅ "GitHub token: valid" / "invalid" | ❌ the token, any prefix/suffix beyond a SHA-256 fingerprint |
-| ✅ "Repo: configured" | ❌ the repo name, unless `?token=<MCP_AUTH_SECRET>` is supplied |
-| ✅ "DB mode: embedded" | ❌ the staging connection string, host, or database name |
-| ✅ "Auth secret: set (fingerprint `3f9a…`)" | ❌ length beyond "≥ 32", the value, any substring |
-| ✅ The MCP URL path (`/api/mcp`) | ❌ a ready-to-paste config **containing** the secret |
-| ✅ An unlock form (POST, Server Action) | ❌ any `?token=` / `?secret=` query parameter — unsupported by design |
-| ✅ Vercel project: configured | ❌ the project id, team name, or deployment list |
+Two render states:
+- **Locked (default, and fail-closed if `DASHBOARD_PASSWORD` is unset or < 8 chars):** renders only the lock/setup card and POST login form (`UnlockForm`). Zero checks, identifiers, client snippets, or tool lists are rendered or evaluated.
+- **Unlocked:** the operator submits `DASHBOARD_PASSWORD` through a **POST form backed by a Server Action** (`unlockDashboard`). It is verified with `timingSafeEqual` on the server and exchanged for an `HttpOnly; Secure; SameSite=Strict` `kodex_ui` cookie (`HMAC-SHA256(DASHBOARD_PASSWORD, "kodex-dashboard-v1")`). Rotating `DASHBOARD_PASSWORD` invalidates every cookie automatically, and stealing the cookie never grants access to `/api/mcp`.
 
-Two render modes:
-- **Public (default):** a column of ✅/❌/⚠️ rows with remediation text, and config snippets with the secret shown as `<YOUR_MCP_AUTH_SECRET>`.
-- **Unlocked:** the user submits the secret through a **POST form backed by a Server Action**. It is verified with `timingSafeEqual` on the server and exchanged for a session cookie. The page then shows repo name, project id, DB mode detail, and config snippets with the secret filled in.
+`/api/health` remains separate and never discloses `secretDetail` identifiers unless `Authorization: Bearer <MCP_AUTH_SECRET>` is supplied in the request header.
 
 #### 9.1 Why not `?token=…`
 

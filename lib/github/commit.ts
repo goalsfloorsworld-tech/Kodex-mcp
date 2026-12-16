@@ -1,5 +1,6 @@
 import { LIMITS } from "@/lib/config/constants";
-import { type GH, pMap, repoDefaultBranch, requireRepo } from "@/lib/github/client";
+import { resolveRuntimeConfig } from "@/lib/config/runtime";
+import { type GH, type RepoRef, pMap, repoDefaultBranch, requireRepo } from "@/lib/github/client";
 import { assertBranchAllowed } from "@/lib/guards/branches";
 import { assertPathAllowed } from "@/lib/guards/paths";
 import { assertNoSecrets } from "@/lib/guards/secrets";
@@ -123,15 +124,17 @@ export function aiWorkspaceWarnings(files: readonly CommitFile[], aiName: string
 export async function commitMultipleFiles(
   gh: GH,
   args: {
+    repo?: string;
     branch: string;
     message: string;
     files: CommitFile[];
     expected_head_sha?: string;
   },
-  opts: { aiName?: string; workspaceRoot?: string } = {},
+  opts: { aiName?: string; workspaceRoot?: string; vercelConnected?: boolean } = {},
 ): Promise<CommitResult> {
-  const { owner, repo } = requireRepo();
-  const defaultBranch = await repoDefaultBranch(gh);
+  const target = requireRepo(args.repo);
+  const { owner, repo } = target;
+  const defaultBranch = await repoDefaultBranch(gh, target);
   const branch = assertBranchAllowed(args.branch, defaultBranch);
 
   const warnings = validateCommitFiles(args.files);
@@ -192,7 +195,7 @@ export async function commitMultipleFiles(
 
     // 3. No-op detection: an empty commit triggers a pointless build and burns a
     //    self-heal attempt on a change that did nothing.
-    if (deletes.length === 0 && (await isNoOp(gh, baseTreeSha, blobs))) {
+    if (deletes.length === 0 && (await isNoOp(gh, target, baseTreeSha, blobs))) {
       return {
         branch, commit_sha: head, short_sha: head.slice(0, 7),
         commit_url: `https://github.com/${owner}/${repo}/commit/${head}`,
@@ -231,6 +234,7 @@ export async function commitMultipleFiles(
       owner, repo, ref: `heads/${branch}`, sha: commit.data.sha, force: false,
     });
 
+    const vercelConnected = opts.vercelConnected ?? resolveRuntimeConfig().capabilities.vercelConnected;
     return {
       branch,
       commit_sha: commit.data.sha,
@@ -243,7 +247,9 @@ export async function commitMultipleFiles(
         bytes: f.content ? Buffer.byteLength(f.content, "utf8") : undefined,
       })),
       warnings: warnings.length ? warnings : undefined,
-      next_step: `Call get_preview_deployment with commit_sha='${commit.data.sha}' to watch the Vercel build.`,
+      next_step: vercelConnected
+        ? `Call get_preview_deployment with repo='${target.fullName}' and commit_sha='${commit.data.sha}' to watch the Vercel build.`
+        : `Open or update a pull request with create_or_merge_pr for repo='${target.fullName}' and branch='${branch}' when your changes are ready.`,
     };
   };
 
@@ -265,11 +271,12 @@ export async function commitMultipleFiles(
 /** True when every upserted blob already matches the base tree at that path. */
 async function isNoOp(
   gh: GH,
+  target: RepoRef,
   baseTreeSha: string,
   blobs: ReadonlyArray<{ path: string; sha: string }>,
 ): Promise<boolean> {
   if (blobs.length === 0) return true;
-  const { owner, repo } = requireRepo();
+  const { owner, repo } = target;
   try {
     const { data } = await gh.rest.git.getTree({
       owner, repo, tree_sha: baseTreeSha, recursive: "1",

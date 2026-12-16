@@ -78,7 +78,8 @@ describe("base_tree invariant", () => {
     expect(src).toMatch(/parents:\s*\[\s*\]/);
     expect(src).toContain("ensureLedgerBranch");
     // No branch parameter: the helper cannot be aimed at anything else.
-    expect(src).toMatch(/export async function ensureLedgerBranch\(gh: GH\)/);
+    expect(src).toMatch(/export async function ensureLedgerBranch\(gh: GH/);
+    expect(src).not.toMatch(/export async function ensureLedgerBranch\([^)]*branch/);
     expect(src).toContain("LEDGER_BRANCH");
     expect(__LEDGER_BRANCH).toBe(LEDGER_BRANCH);
     expect(LEDGER_BRANCH).toBe("kodex/sessions");

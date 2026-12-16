@@ -3,12 +3,22 @@ import { restEndpointMethods } from "@octokit/plugin-rest-endpoint-methods";
 import { retry } from "@octokit/plugin-retry";
 import { throttling } from "@octokit/plugin-throttling";
 import { env, repoParts } from "@/lib/config/env";
-import { ToolError } from "@/lib/mcp/errors";
+import { ToolError, toToolError } from "@/lib/mcp/errors";
 
 const KodexOctokit = Octokit.plugin(restEndpointMethods, retry, throttling);
 export type GH = InstanceType<typeof KodexOctokit>;
 
+export type RepoRef = { owner: string; repo: string; fullName: string };
+
+export type PushableRepo = {
+  full_name: string;
+  default_branch: string;
+  private: boolean;
+  updated_at?: string;
+};
+
 let cached: { token: string; client: GH } | null = null;
+const defaultBranchCache = new Map<string, string>();
 
 export function ghClient(): GH {
   const token = env.GITHUB_TOKEN;
@@ -16,7 +26,7 @@ export function ghClient(): GH {
     throw new ToolError(
       "NOT_CONFIGURED",
       "GITHUB_TOKEN is not set, so GitHub tools are unavailable.",
-      "Add GITHUB_TOKEN (a fine-grained PAT with Contents: read & write, Metadata: read, Pull requests: read & write) in this server's Vercel environment variables, then redeploy.",
+      "Add GITHUB_TOKEN (a PAT with repository read/write + pull request permissions) in this server's Vercel environment variables, then redeploy.",
     );
   }
   if (cached && cached.token === token) return cached.client;
@@ -27,9 +37,9 @@ export function ghClient(): GH {
     request: { timeout: 20_000 },
     retry: { doNotRetry: [400, 401, 403, 404, 422] },
     throttle: {
-      onRateLimit: (retryAfter: number, _opts: unknown, _o: unknown, retryCount: number) =>
+      onRateLimit: (_retryAfter: number, _opts: unknown, _o: unknown, retryCount: number) =>
         retryCount < 1,
-      onSecondaryRateLimit: (retryAfter: number, _opts: unknown, _o: unknown, retryCount: number) =>
+      onSecondaryRateLimit: (_retryAfter: number, _opts: unknown, _o: unknown, retryCount: number) =>
         retryCount < 1,
     },
   });
@@ -38,28 +48,127 @@ export function ghClient(): GH {
   return client;
 }
 
-export function requireRepo(): { owner: string; repo: string } {
-  const parts = repoParts();
-  if (!parts) {
-    throw new ToolError(
-      "NOT_CONFIGURED",
-      "GITHUB_REPO is not set (or is not in owner/repo form).",
-      "Set GITHUB_REPO to the repository Kodex should operate on, e.g. acme/storefront.",
-    );
-  }
-  return parts;
+const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
+
+export function parseRepoRef(fullName: string): RepoRef | null {
+  const trimmed = fullName.trim();
+  if (!REPO_RE.test(trimmed)) return null;
+  const parts = repoParts(trimmed);
+  if (!parts) return null;
+  return { owner: parts.owner, repo: parts.repo, fullName: `${parts.owner}/${parts.repo}` };
 }
 
-let defaultBranchCache: { repo: string; branch: string } | null = null;
+/**
+ * Synchronous repo lookup when an explicit repo string or GITHUB_REPO fallback is expected.
+ * Prefer `resolveTargetRepo()` in tool handlers so single-repo tokens auto-select.
+ */
+export function requireRepo(repoOverride?: string): RepoRef {
+  if (repoOverride !== undefined) {
+    const parsed = parseRepoRef(repoOverride);
+    if (!parsed) {
+      throw new ToolError(
+        "VALIDATION",
+        `Invalid repo "${repoOverride}".`,
+        "Pass repo in 'owner/name' form, e.g. 'acme/storefront'. Call list_repos to see accessible repositories.",
+      );
+    }
+    return parsed;
+  }
+  const fallback = env.GITHUB_REPO ? parseRepoRef(env.GITHUB_REPO) : null;
+  if (!fallback) {
+    throw new ToolError(
+      "VALIDATION",
+      "Target repository is required.",
+      "Call list_repos and pass repo: 'owner/name' to this tool (or set GITHUB_REPO as a default fallback).",
+    );
+  }
+  return fallback;
+}
 
-/** Cached per instance: the repo's real default branch, for the deny-list. */
-export async function repoDefaultBranch(gh: GH): Promise<string | undefined> {
-  const { owner, repo } = requireRepo();
-  const key = `${owner}/${repo}`;
-  if (defaultBranchCache?.repo === key) return defaultBranchCache.branch;
+export async function listPushableRepos(gh: GH): Promise<PushableRepo[]> {
   try {
-    const { data } = await gh.rest.repos.get({ owner, repo });
-    defaultBranchCache = { repo: key, branch: data.default_branch };
+    const { data } = await gh.rest.repos.listForAuthenticatedUser({
+      affiliation: "owner,collaborator,organization_member",
+      sort: "updated",
+      per_page: 50,
+    });
+    return data
+      .filter((r) => r.permissions?.push === true)
+      .map((r) => ({
+        full_name: r.full_name,
+        default_branch: r.default_branch ?? "main",
+        private: Boolean(r.private),
+        updated_at: r.updated_at ?? undefined,
+      }));
+  } catch (e) {
+    throw toToolError(e, "listing accessible repositories");
+  }
+}
+
+/**
+ * Resolve which GitHub repository a tool operates on:
+ *   1. Explicit `argsRepo` (validated against `owner/name`)
+ *   2. Optional `GITHUB_REPO` env fallback
+ *   3. If the token has push access to exactly 1 repo, auto-select it
+ *   4. Otherwise fail with an actionable VALIDATION hint to call `list_repos`.
+ */
+export async function resolveTargetRepo(argsRepo?: string, ghOverride?: GH): Promise<RepoRef> {
+  const explicit = argsRepo?.trim();
+  if (explicit) {
+    const parsed = parseRepoRef(explicit);
+    if (!parsed) {
+      throw new ToolError(
+        "VALIDATION",
+        `Invalid repo "${argsRepo}".`,
+        "Pass repo in 'owner/name' form, e.g. 'acme/storefront'. Call list_repos to list accessible repositories.",
+      );
+    }
+    return parsed;
+  }
+
+  if (env.GITHUB_REPO) {
+    const fallback = parseRepoRef(env.GITHUB_REPO);
+    if (!fallback) {
+      throw new ToolError(
+        "VALIDATION",
+        `Invalid GITHUB_REPO "${env.GITHUB_REPO}".`,
+        "Set GITHUB_REPO to 'owner/name', or pass repo: 'owner/name' explicitly.",
+      );
+    }
+    return fallback;
+  }
+
+  const gh = ghOverride ?? ghClient();
+  const pushable = await listPushableRepos(gh);
+
+  if (pushable.length === 1) {
+    const only = parseRepoRef(pushable[0]!.full_name);
+    if (only) return only;
+  }
+
+  if (pushable.length === 0) {
+    throw new ToolError(
+      "NOT_CONFIGURED",
+      "No pushable GitHub repositories are accessible with this GITHUB_TOKEN.",
+      "Grant push access to at least one repo, or call create_repo to create a new repository.",
+    );
+  }
+
+  throw new ToolError(
+    "VALIDATION",
+    `Multiple repositories are accessible (${pushable.length}); no default GITHUB_REPO is set.`,
+    "Call list_repos first, then pass repo: 'owner/name' to this tool.",
+  );
+}
+
+/** Cached per instance & repo: the repo's real default branch, for the deny-list. */
+export async function repoDefaultBranch(gh: GH, target: RepoRef): Promise<string | undefined> {
+  const key = target.fullName.toLowerCase();
+  const hit = defaultBranchCache.get(key);
+  if (hit) return hit;
+  try {
+    const { data } = await gh.rest.repos.get({ owner: target.owner, repo: target.repo });
+    defaultBranchCache.set(key, data.default_branch);
     return data.default_branch;
   } catch {
     return undefined;
@@ -68,7 +177,7 @@ export async function repoDefaultBranch(gh: GH): Promise<string | undefined> {
 
 export function __resetGithubCacheForTests(): void {
   cached = null;
-  defaultBranchCache = null;
+  defaultBranchCache.clear();
 }
 
 /** Bounded-concurrency map. Keeps us inside GitHub's abuse limits. */

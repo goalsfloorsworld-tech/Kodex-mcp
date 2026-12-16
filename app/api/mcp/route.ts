@@ -1,8 +1,9 @@
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
-import { timingSafeEqual } from "node:crypto";
+import { constantTimeEqual } from "@/lib/checks/unlock";
 import { env } from "@/lib/config/env";
-import { SERVER_INSTRUCTIONS, registerAllTools } from "@/lib/mcp/register";
+import { type RuntimeConfig, resolveRuntimeConfig } from "@/lib/config/runtime";
+import { buildServerInstructions, registerTools } from "@/lib/mcp/register";
 
 // Vercel route-segment config. `maxDuration` is NO LONGER a createMcpHandler
 // option in mcp-handler 2.x — it was removed. It is set here instead.
@@ -10,36 +11,15 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
-const handler = createMcpHandler(registerAllTools, {
-  serverInfo: { name: "kodex-mcp", version: "1.0.0" },
-  verboseLogs: env.VERBOSE,
-  maxSubscriptions: 0, // this server exposes no subscriptions or listen streams
-  instructions: SERVER_INSTRUCTIONS,
-});
-
-const verifyToken = async (
-  _req: Request,
-  bearerToken?: string,
-): Promise<AuthInfo | undefined> => {
-  const secret = process.env.MCP_AUTH_SECRET;
-  if (!secret || secret.length < 32) return undefined; // handled as 503 upstream
-  if (!bearerToken) return undefined;
-
-  const a = Buffer.from(bearerToken);
-  const b = Buffer.from(secret);
-  if (a.length !== b.length) return undefined;
-  if (!timingSafeEqual(a, b)) return undefined;
-
-  return { token: bearerToken, scopes: ["kodex:all"], clientId: "owner" };
-};
-
-const authed = withMcpAuth(handler, verifyToken, {
-  // MUST be true. requiredScopes alone still lets through requests where
-  // verifyToken returns undefined — a silent full bypass.
-  required: true,
-  requiredScopes: ["kodex:all"],
-  resourceMetadataPath: "/.well-known/oauth-protected-resource",
-});
+function verifyTokenFor(config: RuntimeConfig) {
+  return async (_req: Request, bearerToken?: string): Promise<AuthInfo | undefined> => {
+    const secret = config.mcpAuthSecret;
+    if (!config.capabilities.mcpAuthConfigured || !secret) return undefined;
+    if (!bearerToken) return undefined;
+    if (!constantTimeEqual(bearerToken, secret)) return undefined;
+    return { token: bearerToken, scopes: ["kodex:all"], clientId: "owner" };
+  };
+}
 
 /**
  * 503 BEFORE 401 — the two failures have different owners.
@@ -48,9 +28,8 @@ const authed = withMcpAuth(handler, verifyToken, {
  * Collapsing them into 401 sends the operator debugging their client config
  * while the real fault is a missing environment variable.
  */
-function misconfigured(): Response | null {
-  const secret = process.env.MCP_AUTH_SECRET;
-  if (!secret || secret.length < 32) {
+function misconfigured(config: RuntimeConfig): Response | null {
+  if (!config.capabilities.mcpAuthConfigured) {
     return Response.json(
       { error: "Server misconfigured: MCP_AUTH_SECRET is not set." },
       { status: 503, headers: { "Cache-Control": "no-store" } },
@@ -60,8 +39,31 @@ function misconfigured(): Response | null {
 }
 
 const guarded = async (req: Request): Promise<Response> => {
-  const bad = misconfigured();
+  const config = resolveRuntimeConfig();
+  const bad = misconfigured(config);
   if (bad) return bad;
+
+  // Build per request so tools/list and instructions reflect the active integrations.
+  const handler = createMcpHandler(
+    (server) => {
+      registerTools(server, config);
+    },
+    {
+      serverInfo: { name: "kodex-mcp", version: "1.0.0" },
+      verboseLogs: env.VERBOSE,
+      maxSubscriptions: 0, // this server exposes no subscriptions or listen streams
+      instructions: buildServerInstructions(config),
+    },
+  );
+
+  const authed = withMcpAuth(handler, verifyTokenFor(config), {
+    // MUST be true. requiredScopes alone still lets through requests where
+    // verifyToken returns undefined — a silent full bypass.
+    required: true,
+    requiredScopes: ["kodex:all"],
+    resourceMetadataPath: "/.well-known/oauth-protected-resource",
+  });
+
   return authed(req);
 };
 

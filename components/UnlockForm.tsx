@@ -11,35 +11,44 @@ export function UnlockForm({ unlocked }: { unlocked: boolean }) {
       <form action={lockDashboard}>
         <button
           type="submit"
-          className="rounded-md border border-[var(--color-border)] bg-[var(--color-raised)] px-3 py-1.5 text-xs text-[var(--color-muted)] hover:text-[var(--color-fg)]"
+          className="rounded-md border border-[var(--color-border)] bg-transparent px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] transition-colors hover:border-white/20 hover:bg-white/[0.04] hover:text-[var(--color-fg)] active:scale-[0.98]"
         >
-          🔓 Unlocked — lock again
+          Lock
         </button>
       </form>
     );
   }
 
   return (
-    <form action={action} className="flex flex-wrap items-center gap-2">
-      <label className="sr-only" htmlFor="secret">
-        MCP auth secret
-      </label>
-      <input
-        id="secret"
-        name="secret"
-        type="password"
-        autoComplete="off"
-        placeholder="MCP_AUTH_SECRET"
-        className="w-56 rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 font-mono text-xs text-[var(--color-fg)] outline-none focus:border-[var(--color-accent)]"
-      />
+    <form action={action} className="space-y-3">
+      <div className="space-y-1.5">
+        <label className="block text-xs font-medium text-[var(--color-muted)]" htmlFor="dashboard-password">
+          Dashboard password
+        </label>
+        <input
+          id="dashboard-password"
+          name="password"
+          type="password"
+          autoComplete="current-password"
+          autoFocus
+          placeholder="Enter password"
+          className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs text-[var(--color-fg)] placeholder:text-zinc-600 outline-none transition-colors focus:border-white/30"
+        />
+      </div>
+
+      {state.error ? (
+        <p className="text-xs text-[var(--color-err)]" role="alert">
+          {state.error}
+        </p>
+      ) : null}
+
       <button
         type="submit"
         disabled={pending}
-        className="rounded-md border border-[var(--color-accent)] bg-[var(--color-raised)] px-3 py-1.5 text-xs font-medium text-[var(--color-accent)] disabled:opacity-50"
+        className="w-full rounded-md bg-[var(--color-fg)] px-3.5 py-2 text-xs font-medium text-zinc-950 transition-colors hover:bg-white disabled:opacity-50 active:scale-[0.99]"
       >
-        {pending ? "checking…" : "🔒 Unlock"}
+        {pending ? "Verifying…" : "Continue"}
       </button>
-      {state.error ? <span className="text-xs text-[var(--color-err)]">{state.error}</span> : null}
     </form>
   );
 }

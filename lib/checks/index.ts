@@ -1,11 +1,17 @@
-import { env, repoParts } from "@/lib/config/env";
+import { env } from "@/lib/config/env";
+import {
+  MIN_DASHBOARD_PASSWORD_LEN,
+  MIN_MCP_AUTH_SECRET_LEN,
+  getActiveToolNames,
+  resolveRuntimeConfig,
+} from "@/lib/config/runtime";
 import { discoverSchema } from "@/lib/db/bootstrap";
 import { productionSuspicion, resolveMode } from "@/lib/db/mode";
 import { buildSandbox } from "@/lib/db/pglite";
 import { stagingPing } from "@/lib/db/staging";
-import { ghClient } from "@/lib/github/client";
+import { type PushableRepo, ghClient, listPushableRepos, parseRepoRef } from "@/lib/github/client";
 import { fingerprint } from "@/lib/guards/redact";
-import { vercelFetch } from "@/lib/vercel/client";
+import { type VercelProjectMatch, getVercelRepoProjectMap, vercelFetch } from "@/lib/vercel/client";
 
 export type Level = "ok" | "warn" | "error" | "info";
 
@@ -15,10 +21,18 @@ export type Check = {
   label: string;
   level: Level;
   detail?: string;
-  /** Only rendered when the dashboard is unlocked. */
+  /** Only rendered when the dashboard is unlocked (or authorized via Bearer MCP_AUTH_SECRET). */
   secretDetail?: string;
   fix?: string;
   docUrl?: string;
+};
+
+export type ConnectedRepoSummary = {
+  full_name: string;
+  default_branch: string;
+  private: boolean;
+  vercel_project_id?: string;
+  vercel_project_name?: string;
 };
 
 export type CheckReport = {
@@ -26,6 +40,8 @@ export type CheckReport = {
   version: string;
   checks: Check[];
   tools: number;
+  repos?: ConnectedRepoSummary[];
+  totalRepos?: number;
 };
 
 const TIMEOUT_MS = 6_000;
@@ -40,44 +56,73 @@ function withTimeout<T>(p: Promise<T>, ms = TIMEOUT_MS): Promise<T> {
 export async function runAllChecks(opts: { deep?: boolean } = {}): Promise<CheckReport> {
   const checks: Check[] = [];
   const deep = opts.deep !== false;
+  const config = resolveRuntimeConfig();
+  const activeTools = getActiveToolNames(config);
 
-  /* ── 1. auth secret ───────────────────────────────────────────────────── */
-  const secret = env.MCP_AUTH_SECRET;
+  /* ── 1. Dashboard & MCP auth secrets (strictly separate, ENV-only) ────── */
+  const dashPw = config.dashboardPassword;
+  if (!dashPw) {
+    checks.push({
+      id: "dashboard_password", section: "config", label: "Dashboard password", level: "error",
+      detail: "not set — / remains locked until configured",
+      fix: `Set DASHBOARD_PASSWORD (at least ${MIN_DASHBOARD_PASSWORD_LEN} characters) in Vercel → Settings → Environment Variables, then redeploy.`,
+    });
+  } else if (dashPw.length < MIN_DASHBOARD_PASSWORD_LEN) {
+    checks.push({
+      id: "dashboard_password", section: "config", label: "Dashboard password", level: "error",
+      detail: `only ${dashPw.length} characters — minimum ${MIN_DASHBOARD_PASSWORD_LEN} required`,
+      fix: `Update DASHBOARD_PASSWORD to at least ${MIN_DASHBOARD_PASSWORD_LEN} characters in Vercel Environment Variables.`,
+    });
+  } else {
+    checks.push({
+      id: "dashboard_password", section: "config", label: "Dashboard password", level: "ok",
+      detail: `set · sha256:${fingerprint(dashPw)} · ${dashPw.length} chars (ENV-only)`,
+    });
+  }
+
+  const secret = config.mcpAuthSecret;
   if (!secret) {
     checks.push({
       id: "auth_secret", section: "config", label: "MCP auth secret", level: "error",
-      detail: "not set — the MCP endpoint returns 503 to every request",
+      detail: "not set — /api/mcp returns 503 to every request",
       fix: "Generate one with `openssl rand -hex 32`, add it as MCP_AUTH_SECRET in Vercel → Settings → Environment Variables, then redeploy.",
     });
-  } else if (secret.length < 32) {
+  } else if (secret.length < MIN_MCP_AUTH_SECRET_LEN) {
     checks.push({
       id: "auth_secret", section: "config", label: "MCP auth secret", level: "error",
-      detail: `only ${secret.length} characters — treated as unset`,
+      detail: `only ${secret.length} characters — treated as unset (minimum ${MIN_MCP_AUTH_SECRET_LEN})`,
       fix: "Use at least 32 characters: `openssl rand -hex 32`.",
     });
   } else {
     checks.push({
       id: "auth_secret", section: "config", label: "MCP auth secret", level: "ok",
-      detail: `set · sha256:${fingerprint(secret)} · ${secret.length} chars`,
+      detail: `set · sha256:${fingerprint(secret)} · ${secret.length} chars (ENV-only)`,
     });
   }
 
-  /* ── 2-8. GitHub ──────────────────────────────────────────────────────── */
-  const parts = repoParts();
-  if (!env.GITHUB_TOKEN) {
+  /* ── 2. GitHub (multi-repo capable, independent integration) ──────────── */
+  let pushableRepos: PushableRepo[] = [];
+  if (!config.githubToken) {
     checks.push({
-      id: "github_token", section: "config", label: "GitHub token", level: "error",
-      detail: "not set",
-      fix: "Create a fine-grained PAT scoped to ONE repository with Contents: read & write, Metadata: read, Pull requests: read & write.",
+      id: "github_token",
+      section: "config",
+      label: "GitHub integration",
+      level: config.capabilities.stagingDbConfigured ? "info" : "error",
+      detail: config.capabilities.stagingDbConfigured
+        ? "not connected — GitHub tools are hidden from tools/list; DB sandbox still works"
+        : "not connected — set GITHUB_TOKEN to enable GitHub tools",
+      fix: "Create a GitHub PAT with repository Contents: read & write, Metadata: read, Pull requests: read & write, and set GITHUB_TOKEN.",
       docUrl: "https://github.com/settings/personal-access-tokens",
     });
   } else {
-    const classic = env.GITHUB_TOKEN.startsWith("ghp_");
+    const classic = config.githubToken.startsWith("ghp_");
     checks.push({
-      id: "github_token_type", section: "security", label: "Token type", level: classic ? "warn" : "ok",
-      detail: classic ? "classic token — it can reach ALL your repositories" : "fine-grained",
+      id: "github_token_type", section: "security", label: "GitHub token type", level: classic ? "warn" : "ok",
+      detail: classic
+        ? "classic token — can access all repositories on the account"
+        : "fine-grained PAT",
       fix: classic
-        ? "A fine-grained token scoped to one repository is strongly recommended. The narrowest classic scope (`repo`) grants access to every repo you can see."
+        ? "A fine-grained PAT scoped to selected repositories (or repos you work on) is recommended over classic tokens."
         : undefined,
     });
 
@@ -98,76 +143,49 @@ export async function runAllChecks(opts: { deep?: boolean } = {}): Promise<Check
           id: "github_token", section: "config", label: "GitHub token", level,
           detail: `valid${expiryNote}`,
           secretDetail: `authenticated as ${user.data.login}`,
-          fix: level !== "ok" ? "Rotate the token: GitHub → Settings → Developer settings → Fine-grained tokens." : undefined,
+          fix: level !== "ok" ? "Rotate the token: GitHub → Settings → Developer settings → Personal access tokens." : undefined,
         });
+
+        try {
+          pushableRepos = await withTimeout(listPushableRepos(gh), 8_000);
+          checks.push({
+            id: "github_repos",
+            section: "config",
+            label: "Accessible repositories",
+            level: pushableRepos.length > 0 ? "ok" : "warn",
+            detail: pushableRepos.length > 0
+              ? `multi-repo · ${pushableRepos.length} pushable repo${pushableRepos.length === 1 ? "" : "s"}`
+              : "0 pushable repositories found",
+            secretDetail: config.githubRepo ? `default fallback: ${config.githubRepo}` : undefined,
+            fix: pushableRepos.length > 0
+              ? undefined
+              : "Grant repository Contents (read & write) access to this token, or create a repo via create_repo.",
+          });
+        } catch (e) {
+          checks.push({
+            id: "github_repos", section: "config", label: "Accessible repositories", level: "warn",
+            detail: `could not list (${e instanceof Error ? e.message.slice(0, 80) : "error"})`,
+          });
+        }
       } catch (e) {
         checks.push({
           id: "github_token", section: "config", label: "GitHub token", level: "error",
           detail: `rejected (${e instanceof Error ? e.message.slice(0, 80) : "error"})`,
-          fix: "The token is invalid or expired. Create a new fine-grained PAT.",
+          fix: "The token is invalid or expired. Create a new GitHub PAT.",
         });
       }
     } else {
-      checks.push({ id: "github_token", section: "config", label: "GitHub token", level: "ok", detail: "set" });
+      checks.push({ id: "github_token", section: "config", label: "GitHub token", level: "ok", detail: "set (multi-repo)" });
     }
   }
 
-  if (!parts) {
+  /* ── 3. Vercel (auto-matching by repo, independent optional integration) ─ */
+  let vercelMap: Map<string, VercelProjectMatch> | null = null;
+  if (!config.vercelToken) {
     checks.push({
-      id: "github_repo", section: "config", label: "Repository", level: "error",
-      detail: "GITHUB_REPO is not set, or is not owner/repo",
-      fix: "Set GITHUB_REPO to the repository Kodex should operate on, e.g. acme/storefront.",
-    });
-  } else if (deep && env.GITHUB_TOKEN) {
-    try {
-      const gh = ghClient();
-      const { data } = await withTimeout(gh.rest.repos.get({ owner: parts.owner, repo: parts.repo }));
-      const canPush = Boolean(data.permissions?.push);
-      checks.push({
-        id: "github_repo", section: "config", label: "Repository",
-        level: canPush ? "ok" : "error",
-        detail: canPush
-          ? `reachable · default branch: ${data.default_branch} · Contents: write`
-          : "read-only — commits will fail",
-        secretDetail: data.full_name,
-        fix: canPush ? undefined : "Set Contents to **Read and write** on the fine-grained token.",
-      });
-
-      try {
-        await withTimeout(gh.rest.repos.getBranchProtection({
-          owner: parts.owner, repo: parts.repo, branch: data.default_branch,
-        }));
-        checks.push({
-          id: "branch_protection", section: "security", label: `Branch rule on ${data.default_branch}`,
-          level: "ok", detail: "protected",
-        });
-      } catch {
-        checks.push({
-          id: "branch_protection", section: "security", label: `Branch rule on ${data.default_branch}`,
-          level: "warn", detail: "not detected",
-          fix: "Recommended: GitHub → Settings → Rules → New ruleset → Require a pull request. Kodex already refuses to write to the default branch; a rule makes it impossible.",
-        });
-      }
-    } catch (e) {
-      checks.push({
-        id: "github_repo", section: "config", label: "Repository", level: "error",
-        detail: `unreachable (${e instanceof Error ? e.message.slice(0, 80) : "error"})`,
-        fix: "Check GITHUB_REPO is `owner/name` and that the PAT lists this repository under 'Only select repositories'.",
-      });
-    }
-  } else {
-    checks.push({
-      id: "github_repo", section: "config", label: "Repository", level: "ok",
-      detail: "configured", secretDetail: env.GITHUB_REPO,
-    });
-  }
-
-  /* ── 9-11. Vercel ─────────────────────────────────────────────────────── */
-  if (!env.VERCEL_TOKEN) {
-    checks.push({
-      id: "vercel_token", section: "config", label: "Vercel token", level: "info",
-      detail: "not configured — preview tools are disabled; GitHub and database tools still work",
-      fix: "Optional. Add VERCEL_TOKEN and VERCEL_PROJECT_ID to enable preview deployments and build-log self-healing.",
+      id: "vercel_token", section: "config", label: "Vercel integration", level: "info",
+      detail: "not connected — preview tools are hidden from tools/list; GitHub and database tools still work",
+      fix: "Optional. Add VERCEL_TOKEN to auto-match Vercel preview deployments across your repositories.",
     });
   } else if (deep) {
     try {
@@ -176,6 +194,24 @@ export async function runAllChecks(opts: { deep?: boolean } = {}): Promise<Check
         id: "vercel_token", section: "config", label: "Vercel token", level: "ok",
         detail: "valid", secretDetail: user.user?.username ? `account: ${user.user.username}` : undefined,
       });
+
+      try {
+        vercelMap = await withTimeout(getVercelRepoProjectMap(), 8_000);
+        checks.push({
+          id: "vercel_projects",
+          section: "config",
+          label: "Vercel auto-matching",
+          level: "ok",
+          detail: `${vercelMap.size} GitHub-linked project${vercelMap.size === 1 ? "" : "s"} indexed`,
+          secretDetail: config.vercelProjectId ? `fallback project: ${config.vercelProjectId}` : undefined,
+        });
+      } catch (e) {
+        checks.push({
+          id: "vercel_projects", section: "config", label: "Vercel auto-matching", level: "warn",
+          detail: e instanceof Error ? e.message.slice(0, 120) : "could not list projects",
+          fix: "Check VERCEL_TEAM_ID if your projects belong to a Vercel team.",
+        });
+      }
     } catch (e) {
       checks.push({
         id: "vercel_token", section: "config", label: "Vercel token", level: "error",
@@ -183,78 +219,69 @@ export async function runAllChecks(opts: { deep?: boolean } = {}): Promise<Check
         fix: "Regenerate at Vercel → Account Settings → Tokens, and set VERCEL_TEAM_ID if the project belongs to a team.",
       });
     }
-
-    if (env.VERCEL_PROJECT_ID) {
-      try {
-        const project = await withTimeout(
-          vercelFetch<{ name?: string; link?: { org?: string; repo?: string; type?: string } }>(
-            `/v9/projects/${encodeURIComponent(env.VERCEL_PROJECT_ID)}`,
-          ),
-        );
-        const linked = project.link?.repo;
-        if (!linked) {
-          checks.push({
-            id: "vercel_project", section: "config", label: "Vercel project", level: "warn",
-            detail: "not linked to a Git repository — deployments will never be found",
-            fix: "Vercel → your project → Settings → Git → Connect a repository.",
-          });
-        } else {
-          const full = `${project.link?.org}/${linked}`;
-          const matches = !parts || full.toLowerCase() === `${parts.owner}/${parts.repo}`.toLowerCase();
-          checks.push({
-            id: "vercel_project", section: "config", label: "Vercel project",
-            level: matches ? "ok" : "warn",
-            detail: matches ? "linked to the same repository" : `builds ${full}, but GITHUB_REPO is ${env.GITHUB_REPO}`,
-            secretDetail: project.name,
-            fix: matches ? undefined : "You would commit to one repository and watch another. Fix VERCEL_PROJECT_ID or GITHUB_REPO.",
-          });
-        }
-      } catch (e) {
-        checks.push({
-          id: "vercel_project", section: "config", label: "Vercel project", level: "error",
-          detail: e instanceof Error ? e.message.slice(0, 120) : "not found",
-          fix: "Find the id at Vercel → Project → Settings → General → Project ID. Set VERCEL_TEAM_ID for team projects.",
-        });
-      }
-    } else {
-      checks.push({
-        id: "vercel_project", section: "config", label: "Vercel project", level: "warn",
-        detail: "VERCEL_PROJECT_ID is not set",
-        fix: "Find it at Vercel → your app's project → Settings → General → Project ID.",
-      });
-    }
   } else {
-    checks.push({ id: "vercel_token", section: "config", label: "Vercel token", level: "ok", detail: "set" });
+    checks.push({ id: "vercel_token", section: "config", label: "Vercel token", level: "ok", detail: "set (auto-match)" });
   }
 
-  /* ── 12-15. database ──────────────────────────────────────────────────── */
+  const connectedRepos: ConnectedRepoSummary[] | undefined = config.githubToken
+    ? pushableRepos.map((r) => {
+        const match = vercelMap?.get(r.full_name.toLowerCase());
+        return {
+          full_name: r.full_name,
+          default_branch: r.default_branch,
+          private: r.private,
+          ...(match ? { vercel_project_id: match.id, vercel_project_name: match.name } : {}),
+        };
+      })
+    : undefined;
+
+  /* ── 4. Database sandbox ──────────────────────────────────────────────── */
   const mode = resolveMode();
   checks.push({
     id: "db_mode", section: "database", label: "Mode", level: "ok",
     detail: mode === "embedded_pglite" ? "Embedded PGlite (zero-config)" : "Staging Postgres",
   });
 
-  if (deep && env.GITHUB_TOKEN && parts) {
-    try {
-      const discovered = await withTimeout(discoverSchema(ghClient(), "HEAD"), 10_000);
+  if (deep && config.capabilities.githubConnected) {
+    const singleOrFallback = config.githubRepo
+      ? parseRepoRef(config.githubRepo)
+      : pushableRepos.length === 1 && pushableRepos[0]
+        ? parseRepoRef(pushableRepos[0].full_name)
+        : null;
+
+    if (singleOrFallback) {
+      try {
+        const discovered = await withTimeout(discoverSchema(ghClient(), "HEAD", singleOrFallback), 10_000);
+        checks.push({
+          id: "schema_source", section: "database", label: "Schema source",
+          level: discovered.files.length ? "ok" : "warn",
+          detail: discovered.files.length
+            ? `${discovered.kind} · ${discovered.files.length} file${discovered.files.length === 1 ? "" : "s"}${discovered.fidelity === "approximate" ? " (approximate)" : ""}`
+            : `none detected in ${singleOrFallback.fullName} — the sandbox starts empty`,
+          fix: discovered.files.length ? undefined : "Set SCHEMA_SOURCE if your schema lives somewhere unusual.",
+        });
+      } catch {
+        checks.push({
+          id: "schema_source", section: "database", label: "Schema source", level: "warn",
+          detail: `could not read ${singleOrFallback.fullName}`,
+        });
+      }
+    } else {
       checks.push({
-        id: "schema_source", section: "database", label: "Schema source",
-        level: discovered.files.length ? "ok" : "warn",
-        detail: discovered.files.length
-          ? `${discovered.kind} · ${discovered.files.length} file${discovered.files.length === 1 ? "" : "s"}${discovered.fidelity === "approximate" ? " (approximate)" : ""}`
-          : "none detected — the sandbox starts empty",
-        fix: discovered.files.length ? undefined : "Set SCHEMA_SOURCE if your schema lives somewhere unusual.",
-      });
-    } catch {
-      checks.push({
-        id: "schema_source", section: "database", label: "Schema source", level: "warn",
-        detail: "could not read the repository",
+        id: "schema_source", section: "database", label: "Schema source", level: "info",
+        detail: "multi-repo mode — schema is auto-detected per repo when inspect_db_schema runs",
       });
     }
+  } else if (!config.capabilities.githubConnected) {
+    checks.push({
+      id: "schema_source", section: "database", label: "Schema source", level: "info",
+      detail: config.capabilities.dbToolsAvailable
+        ? "GitHub not connected — DB sessions run in-memory / staging without GitHub ledger persistence"
+        : "DB sandbox tools hidden until GITHUB_TOKEN or STAGING_DB_URL is configured",
+    });
   }
 
   if (deep) {
-    // The ONLY way to catch the WASM bundling failure before a model trips on it.
     const started = Date.now();
     try {
       const db = await withTimeout(
@@ -313,7 +340,7 @@ export async function runAllChecks(opts: { deep?: boolean } = {}): Promise<Check
     });
   }
 
-  /* ── security posture ─────────────────────────────────────────────────── */
+  /* ── 5. Security posture ──────────────────────────────────────────────── */
   checks.push({
     id: "merge_policy", section: "security", label: "Autonomous merge",
     level: env.ALLOW_MERGE ? "warn" : "ok",
@@ -326,13 +353,18 @@ export async function runAllChecks(opts: { deep?: boolean } = {}): Promise<Check
   });
 
   const hasError = checks.some((c) => c.level === "error");
-  const broken = checks.some((c) => c.level === "error" && ["auth_secret", "github_token", "github_repo"].includes(c.id));
+  const broken = checks.some(
+    (c) =>
+      c.level === "error" &&
+      (c.id === "auth_secret" || (!config.capabilities.dbToolsAvailable && c.id === "github_token")),
+  );
   const hasWarn = checks.some((c) => c.level === "warn");
 
   return {
     status: broken ? "broken" : hasError || hasWarn ? "degraded" : "healthy",
     version: "1.0.0",
     checks,
-    tools: 12,
+    tools: activeTools.length,
+    ...(connectedRepos !== undefined ? { repos: connectedRepos, totalRepos: connectedRepos.length } : {}),
   };
 }

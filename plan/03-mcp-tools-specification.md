@@ -1,6 +1,13 @@
 # 03 — MCP Tools Specification
 
-**12 tools. Target: < 3,000 tokens of combined schema.** (The official GitHub MCP ships 80+ tools / 15“40k tokens before any work is done. Keeping the tool list small *is* the feature.)
+**Up to 14 tools. Target: < 3,500 tokens of combined schema.** (The official GitHub MCP ships 80+ tools / 15–40k tokens before any work is done. Keeping the tool list small *is* the feature.)
+
+`tools/list` is **dynamically filtered per request** via `RuntimeConfig` (`lib/config/runtime.ts`):
+- **GitHub tools (8)** (`list_repos`, `create_repo`, `scan_repo_structure`, `read_files_batch`, `search_code`, `create_branch`, `commit_multiple_files`, `create_or_merge_pr`) are exposed only when `GITHUB_TOKEN` is set. Target repo is resolved per call (`args.repo` → `GITHUB_REPO` fallback → auto-select if 1 pushable repo).
+- **Vercel tools (2)** (`get_preview_deployment`, `get_build_logs`) are exposed only when `VERCEL_TOKEN` is set, and auto-match the repo's linked Vercel project (`GET /v9/projects`).
+- **DB sandbox tools (3)** are exposed when `GITHUB_TOKEN` or `STAGING_DB_URL` is configured, with all caches and `kodex/sessions` ledgers strictly isolated per `owner/repo`.
+- **`get_setup_status` (1)** is always exposed.
+- **`SERVER_INSTRUCTIONS`** omits Vercel workflow guidance when Vercel is disconnected.
 
 ---
 

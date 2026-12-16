@@ -1,23 +1,31 @@
 import { z } from "zod";
 import { LIMITS } from "@/lib/config/constants";
 import { env } from "@/lib/config/env";
-import { commitMultipleFiles } from "@/lib/github/commit";
-import { ghClient } from "@/lib/github/client";
+import { discoverSchema } from "@/lib/db/bootstrap";
 import { introspect } from "@/lib/db/introspect";
 import { compileMigration, migrationFilename } from "@/lib/db/migration";
-import { openSession, persistSession, runStatements } from "@/lib/db/session";
 import { buildSandbox } from "@/lib/db/pglite";
-import { discoverSchema } from "@/lib/db/bootstrap";
 import { introspectRunner } from "@/lib/db/runner";
+import { openSession, persistSession, runStatements } from "@/lib/db/session";
+import { type GH, type RepoRef, ghClient, resolveTargetRepo } from "@/lib/github/client";
+import { commitMultipleFiles } from "@/lib/github/commit";
 import { ToolError } from "@/lib/mcp/errors";
 import { resolveIdentity } from "@/lib/mcp/identity";
 import { failFrom, ok } from "@/lib/mcp/respond";
 
-function gh() {
+async function resolveDbContext(argsRepo?: string): Promise<{ gh: GH | null; target: RepoRef | null }> {
+  if (!env.GITHUB_TOKEN) return { gh: null, target: null };
+  const client = ghClient();
+  if (argsRepo?.trim() || env.GITHUB_REPO || !env.STAGING_DB_URL) {
+    const target = await resolveTargetRepo(argsRepo, client);
+    return { gh: client, target };
+  }
+  // When STAGING_DB_URL is set and no repo was passed, auto-select if there's 1 repo; otherwise stay staging-only.
   try {
-    return ghClient();
+    const target = await resolveTargetRepo(undefined, client);
+    return { gh: client, target };
   } catch {
-    return null; // DB tools degrade to an in-memory-only session.
+    return { gh: null, target: null };
   }
 }
 
@@ -26,26 +34,27 @@ export const inspectDbSchemaTool = {
   config: {
     title: "Inspect DB Schema",
     description:
-      "Compact picture of the database the app uses. Call BEFORE writing any SQL, once per task. Returns a session_id: reuse it for every later database call.",
+      "Compact picture of the database the app uses. Call BEFORE writing SQL. Returns a session_id to reuse.",
     inputSchema: z.object({
-      session_id: z.string().optional().describe("Omit on the first call; reuse the returned id."),
+      repo: z.string().optional().describe("Target repo 'owner/name' whose schema + session ledger to use."),
+      session_id: z.string().optional().describe("Omit on first call; reuse returned id."),
       tables: z.array(z.string()).max(30).optional().describe("Only these tables. Omit for all."),
       include: z.array(z.enum([
         "columns", "indexes", "constraints", "policies", "functions", "enums", "row_counts",
       ])).default(["columns", "constraints", "enums"])
         .describe("'policies' for Supabase RLS; 'row_counts' needs a staging database."),
       schema: z.string().default("public"),
-      ref: z.string().optional().describe("Git ref for the baseline schema."),
+      ref: z.string().optional().describe("Git ref for baseline schema."),
     }),
   },
   handler: async (args: {
-    session_id?: string; tables?: string[];
+    repo?: string; session_id?: string; tables?: string[];
     include?: Array<"columns" | "indexes" | "constraints" | "policies" | "functions" | "enums" | "row_counts">;
     schema?: string; ref?: string;
   }) => {
     try {
-      const client = gh();
-      const ctx = await openSession(client, { session_id: args.session_id, ref: args.ref });
+      const { gh, target } = await resolveDbContext(args.repo);
+      const ctx = await openSession(gh, { session_id: args.session_id, ref: args.ref, target });
       const digest = await introspect(ctx.run, {
         schema: args.schema,
         tables: args.tables,
@@ -54,6 +63,7 @@ export const inspectDbSchemaTool = {
       const warnings = [...ctx.bootstrapWarnings, ...digest.warnings];
 
       return ok({
+        repo: target?.fullName,
         mode: ctx.mode,
         session_id: ctx.sessionId,
         source: `${ctx.bootstrapSource}${ctx.ledger.entries.length ? ` + ${ctx.ledger.entries.filter((e) => e.ok).length} session statements` : ""}`,
@@ -62,7 +72,7 @@ export const inspectDbSchemaTool = {
         enums: digest.enums,
         functions: digest.functions,
         warnings,
-        next_step: `Use test_sql_query with session_id='${ctx.sessionId}' to try DDL safely.`,
+        next_step: `Use test_sql_query with session_id='${ctx.sessionId}'${target ? ` and repo='${target.fullName}'` : ""} to try DDL safely.`,
       });
     } catch (e) {
       return failFrom(e, "inspect_db_schema");
@@ -75,26 +85,27 @@ export const testSqlQueryTool = {
   config: {
     title: "Test SQL Query",
     description:
-      "Run SQL against a throwaway sandbox and get the real Postgres answer. Iterate freely: nothing here touches production. Recorded DDL becomes your migration; errors carry a SQLSTATE and a hint.",
+      "Run SQL against a throwaway sandbox and get the real Postgres answer. Recorded DDL becomes your migration.",
     inputSchema: z.object({
+      repo: z.string().optional().describe("Target repo 'owner/name' for schema + ledger isolation."),
       sql: z.string().min(1).max(50_000)
-        .describe("Statements, semicolon-separated. Dollar-quoted bodies are handled."),
-      session_id: z.string().optional().describe("Reuse the id from inspect_db_schema."),
-      record: z.boolean().default(true).describe("Append DDL to the migration ledger."),
+        .describe("Statements, semicolon-separated. Dollar-quoted bodies supported."),
+      session_id: z.string().optional().describe("Reuse id from inspect_db_schema."),
+      record: z.boolean().default(true).describe("Append DDL to migration ledger."),
       rollback: z.boolean().default(false)
-        .describe("Wrap in a transaction and ROLLBACK. Forced for destructive statements on staging."),
+        .describe("Wrap in transaction and ROLLBACK. Forced for destructive SQL on staging."),
       explain: z.boolean().default(false).describe("EXPLAIN (ANALYZE, BUFFERS) a SELECT."),
       max_rows: z.number().int().min(1).max(LIMITS.SQL_MAX_ROWS).default(20),
-      ref: z.string().optional().describe("Git ref for the baseline schema."),
+      ref: z.string().optional().describe("Git ref for baseline schema."),
     }),
   },
   handler: async (args: {
-    sql: string; session_id?: string; record?: boolean; rollback?: boolean;
+    repo?: string; sql: string; session_id?: string; record?: boolean; rollback?: boolean;
     explain?: boolean; max_rows?: number; ref?: string;
   }) => {
     try {
-      const client = gh();
-      const ctx = await openSession(client, { session_id: args.session_id, ref: args.ref });
+      const { gh, target } = await resolveDbContext(args.repo);
+      const ctx = await openSession(gh, { session_id: args.session_id, ref: args.ref, target });
 
       let identifiers: string[] = [];
       try {
@@ -104,12 +115,13 @@ export const testSqlQueryTool = {
       }
 
       const { statements, abortedAfter } = await runStatements(ctx, args, identifiers);
-      const persistWarnings = await persistSession(client, ctx);
+      const persistWarnings = await persistSession(gh, target, ctx);
 
       const recorded = ctx.ledger.entries.filter((e) => e.ok).length;
       const anyError = statements.some((s) => s.status === "error");
 
       return ok({
+        repo: target?.fullName,
         session_id: ctx.sessionId,
         mode: ctx.mode,
         statements,
@@ -118,7 +130,7 @@ export const testSqlQueryTool = {
         warnings: [...ctx.bootstrapWarnings, ...persistWarnings],
         next_step: anyError
           ? "Fix the statement and call test_sql_query again. Nothing failing was recorded."
-          : `When the schema is right, call generate_migration_file with session_id='${ctx.sessionId}'.`,
+          : `When the schema is right, call generate_migration_file with session_id='${ctx.sessionId}'${target ? ` and repo='${target.fullName}'` : ""}.`,
       });
     } catch (e) {
       return failFrom(e, "test_sql_query");
@@ -131,29 +143,30 @@ export const generateMigrationFileTool = {
   config: {
     title: "Generate Migration File",
     description:
-      "Compile the session's recorded DDL into one clean, ordered, idempotent migration.sql, written to ai/<ai_name>/db/. Verified by applying it twice to a fresh sandbox.",
+      "Compile recorded DDL into one clean, idempotent migration.sql in ai/<ai_name>/db/. Verified by double-apply.",
     inputSchema: z.object({
+      repo: z.string().optional().describe("Target repo 'owner/name' whose session ledger to compile."),
       session_id: z.string().describe("The session whose ledger becomes the migration."),
       name: z.string().min(2).max(60).describe("Slug, e.g. 'add_orders_currency'."),
-      ai_name: z.string().max(32).optional().describe("Override the detected AI identity."),
+      ai_name: z.string().max(32).optional().describe("Override detected AI identity."),
       idempotent: z.boolean().default(true).describe("Add IF NOT EXISTS / IF EXISTS guards."),
-      include_rollback: z.boolean().default(true).describe("Append a commented rollback section."),
+      include_rollback: z.boolean().default(true).describe("Append commented rollback section."),
       commit_to_branch: z.string().optional().describe("Also commit the file to this branch."),
-      path: z.string().optional().describe("Override the output path."),
+      path: z.string().optional().describe("Override output path."),
       ref: z.string().optional(),
     }),
   },
   handler: async (
     args: {
-      session_id: string; name: string; ai_name?: string; idempotent?: boolean;
+      repo?: string; session_id: string; name: string; ai_name?: string; idempotent?: boolean;
       include_rollback?: boolean; commit_to_branch?: string; path?: string; ref?: string;
     },
     ctx?: unknown,
   ) => {
     try {
-      const client = gh();
+      const { gh, target } = await resolveDbContext(args.repo);
       const identity = resolveIdentity(args.ai_name, ctx);
-      const session = await openSession(client, { session_id: args.session_id, ref: args.ref });
+      const session = await openSession(gh, { session_id: args.session_id, ref: args.ref, target });
 
       if (session.ledger.entries.filter((e) => e.ok && e.kind !== "query").length === 0) {
         throw new ToolError("VALIDATION",
@@ -167,7 +180,7 @@ export const generateMigrationFileTool = {
         name: args.name,
       });
 
-      const verification = await verifyMigration(client, session.ledger.repo_ref ?? "HEAD", compiled.sql);
+      const verification = await verifyMigration(gh, target, session.ledger.repo_ref ?? "HEAD", compiled.sql);
 
       const filename = migrationFilename(args.name);
       const primary = args.path ?? `${identity.dbDir}${filename}`;
@@ -175,9 +188,17 @@ export const generateMigrationFileTool = {
       if (!args.path && env.MIGRATIONS_DIR) alsoWritten.push(`${env.MIGRATIONS_DIR}/${filename}`);
 
       let committed: Record<string, unknown> | undefined;
-      if (args.commit_to_branch && client) {
+      if (args.commit_to_branch) {
+        if (!gh || !target) {
+          throw new ToolError(
+            "NOT_CONFIGURED",
+            "Cannot commit migration: GitHub repository is not available.",
+            "Pass repo: 'owner/name' (with GITHUB_TOKEN set) or omit commit_to_branch to receive the SQL directly.",
+          );
+        }
         const files = [primary, ...alsoWritten].map((p) => ({ path: p, content: compiled.sql }));
-        const result = await commitMultipleFiles(client, {
+        const result = await commitMultipleFiles(gh, {
+          repo: target.fullName,
           branch: args.commit_to_branch,
           message: `chore(db): ${args.name} migration`,
           files,
@@ -186,6 +207,7 @@ export const generateMigrationFileTool = {
       }
 
       return ok({
+        repo: target?.fullName,
         filename,
         path: primary,
         also_written: alsoWritten,
@@ -211,20 +233,20 @@ export const generateMigrationFileTool = {
 /**
  * `verified: true` is earned, not claimed: apply the compiled migration to a
  * FRESH sandbox seeded with the original baseline, then apply it a second time.
- * A second apply that errors means idempotency is broken.
  */
 async function verifyMigration(
-  client: ReturnType<typeof gh>,
+  client: GH | null,
+  target: RepoRef | null,
   ref: string,
   sql: string,
 ): Promise<{ verified: boolean; detail: Record<string, string>; warnings: string[] }> {
   const warnings: string[] = [];
+  const repoKey = target?.fullName ?? "local";
   try {
-    const baseline = client ? (await discoverSchema(client, ref)).sql : "";
-    const db = await buildSandbox({ key: `verify:${Date.now()}`, baselineSql: baseline, replay: [] });
+    const baseline = client && target ? (await discoverSchema(client, ref, target)).sql : "";
+    const db = await buildSandbox({ key: `verify:${repoKey}:${Date.now()}`, baselineSql: baseline, replay: [] });
     const run = introspectRunner.fromSandbox(db);
 
-    // Strip the header and the commented rollback section, leaving runnable SQL.
     const body = sql.replace(/^--.*$/gm, "").trim();
     try {
       await run.execScript(body);

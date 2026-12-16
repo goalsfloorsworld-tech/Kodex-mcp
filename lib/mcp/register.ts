@@ -1,18 +1,23 @@
 import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import { type RuntimeConfig, getActiveToolNames, resolveRuntimeConfig } from "@/lib/config/runtime";
 import { hitRateLimit } from "@/lib/guards/ratelimit";
+import { estimateTokens } from "@/lib/mcp/budget";
 import { fail } from "@/lib/mcp/respond";
-import {
-  commitMultipleFilesTool, createBranchTool, createOrMergePrTool,
-  readFilesBatchTool, scanRepoStructureTool, searchCodeTool,
-} from "@/lib/tools/github-tools";
-import { getBuildLogsTool, getPreviewDeploymentTool } from "@/lib/tools/vercel-tools";
 import {
   generateMigrationFileTool, inspectDbSchemaTool, testSqlQueryTool,
 } from "@/lib/tools/db-tools";
+import {
+  commitMultipleFilesTool, createBranchTool, createOrMergePrTool,
+  createRepoTool, listReposTool, readFilesBatchTool, scanRepoStructureTool, searchCodeTool,
+} from "@/lib/tools/github-tools";
 import { getSetupStatusTool } from "@/lib/tools/status-tool";
+import { getBuildLogsTool, getPreviewDeploymentTool } from "@/lib/tools/vercel-tools";
 
-/** The complete tool set. Adding one here is the only way to expose it. */
+/** The complete tool set (14 tools). Adding one here is the only way to expose it. */
 export const ALL_TOOLS = [
+  listReposTool,
+  createRepoTool,
   scanRepoStructureTool,
   readFilesBatchTool,
   searchCodeTool,
@@ -27,37 +32,97 @@ export const ALL_TOOLS = [
   getSetupStatusTool,
 ] as const;
 
-export const SERVER_INSTRUCTIONS = [
-  "Kodex MCP drives a safe code + database change loop on ONE repository.",
-  "",
-  "TYPICAL ORDER:",
-  "scan_repo_structure -> read_files_batch -> create_branch -> commit_multiple_files ->",
-  "get_preview_deployment -> (on ERROR) get_build_logs -> fix -> commit again.",
-  "For database work: inspect_db_schema -> test_sql_query (sandbox) -> generate_migration_file.",
-  "",
-  "RULES:",
-  "- Direct commits to protected branches (main, master, production, develop, staging, release/*)",
-  "  are refused by the SERVER. Always work on your own '<ai_name>/<slug>' branch.",
-  "- Never try to read .env files; the server refuses and it is never necessary.",
-  "  Read .env.example instead — it lists the variable NAMES.",
-  "- Batch your reads and your commits. One commit per logical change, not one per file.",
-  "- Only call get_build_logs when a deployment state is ERROR.",
-  "- Stop auto-fixing after 3 consecutive failed builds and report to the user.",
-  "",
-  "MULTI-AI WORKSPACE:",
-  "Several assistants share this repository. You have exactly one workspace: 'ai/<your_name>/'.",
-  "Keep ONE rolling file at 'ai/<your_name>/handoff.md' — rewrite it IN PLACE every time, never",
-  "append and never create a second log. Keep it under 150 lines with these sections:",
-  "Objective, Decisions, Files changed, Preview, Next steps, Open questions. Write it so a",
-  "DIFFERENT assistant with no memory of this session can continue the work.",
-  "Generated migrations go in 'ai/<your_name>/db/'. To pick up another assistant's work,",
-  "read 'ai/<their_name>/handoff.md'. Call get_setup_status to learn your own name.",
-].join("\n");
+export type RegisteredTool = (typeof ALL_TOOLS)[number];
+
+/** Return only the tools for integrations that are currently connected. */
+export function getActiveTools(config: RuntimeConfig = resolveRuntimeConfig()): RegisteredTool[] {
+  const allowed = new Set(getActiveToolNames(config));
+  return ALL_TOOLS.filter((t) => allowed.has(t.name));
+}
+
+export function buildServerInstructions(config: RuntimeConfig): string {
+  const { githubConnected, vercelConnected, dbToolsAvailable } = config.capabilities;
+  const lines: string[] = [
+    "Kodex MCP drives a safe multi-repo code + database change loop.",
+    "",
+  ];
+
+  if (githubConnected || dbToolsAvailable) {
+    lines.push("TYPICAL ORDER:");
+    if (githubConnected) {
+      lines.push(
+        "Call list_repos first when working across multiple repos (or create_repo to start from scratch),",
+        "then pass repo='owner/name' to subsequent tools.",
+      );
+    }
+    if (githubConnected && vercelConnected) {
+      lines.push(
+        "scan_repo_structure -> read_files_batch -> create_branch -> commit_multiple_files ->",
+        "get_preview_deployment -> (on ERROR) get_build_logs -> fix -> commit again.",
+      );
+    } else if (githubConnected) {
+      lines.push(
+        "scan_repo_structure -> read_files_batch -> create_branch -> commit_multiple_files ->",
+        "create_or_merge_pr.",
+      );
+    }
+    if (dbToolsAvailable) {
+      lines.push("For database work: inspect_db_schema -> test_sql_query (sandbox) -> generate_migration_file.");
+    }
+    lines.push("");
+  }
+
+  lines.push("RULES:");
+  if (githubConnected) {
+    lines.push(
+      "- Direct commits to protected branches (main, master, production, develop, staging, release/*)",
+      "  are refused by the SERVER. Always work on your own '<ai_name>/<slug>' branch.",
+      "- Never try to read .env files; the server refuses and it is never necessary.",
+      "  Read .env.example instead — it lists the variable NAMES.",
+      "- Batch your reads and your commits. One commit per logical change, not one per file.",
+    );
+  } else {
+    lines.push("- Call get_setup_status to inspect which integrations are currently connected.");
+  }
+
+  if (vercelConnected) {
+    lines.push(
+      "- Only call get_build_logs when a deployment state is ERROR.",
+      "- Stop auto-fixing after 3 consecutive failed builds and report to the user.",
+    );
+  }
+
+  if (githubConnected) {
+    lines.push(
+      "",
+      "MULTI-AI WORKSPACE:",
+      "Each assistant keeps ONE workspace per repo at 'ai/<your_name>/'.",
+      "Rewrite 'ai/<your_name>/handoff.md' IN PLACE (<=150 lines: Objective, Decisions,",
+      "Files changed, Preview, Next steps, Open questions) so another AI can resume cold.",
+      "Migrations go in 'ai/<your_name>/db/'. Call get_setup_status for your name.",
+    );
+  }
+
+  return lines.join("\n");
+}
+
+/** Full-capability instructions baseline (used by the schema/instruction token budget test). */
+export const SERVER_INSTRUCTIONS = buildServerInstructions({
+  repoParts: null,
+  capabilities: {
+    mcpAuthConfigured: true,
+    dashboardAuthConfigured: true,
+    githubConnected: true,
+    vercelConnected: true,
+    stagingDbConfigured: false,
+    dbToolsAvailable: true,
+  },
+});
 
 type ServerLike = Pick<McpServer, "registerTool">;
 
-export function registerAllTools(server: ServerLike): void {
-  for (const tool of ALL_TOOLS) {
+function registerToolList(server: ServerLike, tools: readonly RegisteredTool[]): void {
+  for (const tool of tools) {
     server.registerTool(
       tool.name,
       tool.config as never,
@@ -71,8 +136,6 @@ export function registerAllTools(server: ServerLike): void {
         try {
           return await (tool.handler as (a: unknown, c: unknown) => Promise<unknown>)(args, ctx);
         } catch (e) {
-          // A throw becomes an opaque JSON-RPC error the model cannot act on.
-          // Everything that escapes a handler is converted here instead.
           return fail("UPSTREAM_ERROR",
             `${tool.name} failed: ${e instanceof Error ? e.message : String(e)}`,
             "Retry once. If it persists, call get_setup_status to check the server's configuration.");
@@ -80,4 +143,27 @@ export function registerAllTools(server: ServerLike): void {
       }) as never,
     );
   }
+}
+
+/** Dynamically register only the tools enabled by `config`. */
+export function registerTools(server: ServerLike, config: RuntimeConfig = resolveRuntimeConfig()): RegisteredTool[] {
+  const tools = getActiveTools(config);
+  registerToolList(server, tools);
+  return tools;
+}
+
+/** Register every tool unconditionally (used in unit tests). */
+export function registerAllTools(server: ServerLike): void {
+  registerToolList(server, ALL_TOOLS);
+}
+
+/** Estimate combined JSON-schema token cost for the given active tool list. */
+export function estimateToolsTokens(tools: readonly RegisteredTool[]): number {
+  let total = 0;
+  for (const t of tools) {
+    const cfg = t.config as { title: string; description: string; inputSchema: z.ZodType };
+    const json = z.toJSONSchema(cfg.inputSchema, { io: "input" });
+    total += estimateTokens(JSON.stringify({ name: t.name, title: cfg.title, description: cfg.description, inputSchema: json }));
+  }
+  return total;
 }
