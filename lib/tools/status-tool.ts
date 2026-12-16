@@ -78,7 +78,7 @@ export const getSetupStatusTool = {
       }
 
       return ok({
-        server: { name: "kodex-mcp", version: "1.0.0" },
+        server: { name: "kodex-mcp", version: "1.1.0" },
         active_tools: getActiveToolNames(config),
         ai: {
           name: identity.name,

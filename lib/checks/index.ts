@@ -362,7 +362,7 @@ export async function runAllChecks(opts: { deep?: boolean } = {}): Promise<Check
 
   return {
     status: broken ? "broken" : hasError || hasWarn ? "degraded" : "healthy",
-    version: "1.0.0",
+    version: "1.1.0",
     checks,
     tools: activeTools.length,
     ...(connectedRepos !== undefined ? { repos: connectedRepos, totalRepos: connectedRepos.length } : {}),

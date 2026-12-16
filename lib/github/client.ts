@@ -33,7 +33,7 @@ export function ghClient(): GH {
 
   const client = new KodexOctokit({
     auth: token,
-    userAgent: "kodex-mcp/1.0.0",
+    userAgent: "kodex-mcp/1.1.0",
     request: { timeout: 20_000 },
     retry: { doNotRetry: [400, 401, 403, 404, 422] },
     throttle: {

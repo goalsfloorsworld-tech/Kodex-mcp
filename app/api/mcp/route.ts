@@ -75,7 +75,7 @@ const guarded = async (req: Request): Promise<Response> => {
       registerTools(server, config, { requestOrigin });
     },
     {
-      serverInfo: { name: "kodex-mcp", version: "1.0.0" },
+      serverInfo: { name: "kodex-mcp", version: "1.1.0" },
       verboseLogs: env.VERBOSE,
       maxSubscriptions: 0, // this server exposes no subscriptions or listen streams
       instructions: buildServerInstructions(config),
