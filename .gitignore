@@ -4,9 +4,12 @@ out/
 build/
 dist/
 .vercel/
+# Environment files may contain secrets. Only the placeholder templates are tracked.
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.sample
+!.env.template
 *.tsbuildinfo
 next-env.d.ts
 .DS_Store

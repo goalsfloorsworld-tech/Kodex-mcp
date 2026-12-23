@@ -313,7 +313,9 @@ The [`plan/`](plan/) directory contains the full design documents — architectu
 
 **Improve Kodex with Kodex.** Connect your AI to this repository through your own Kodex deployment, build the feature you wish existed, and open a pull request so every user gets it.
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: the tool count is a budget, guard rails are not negotiable, and every new guard needs its test.
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: the tool count is a budget, guard rails are not negotiable, and every new guard needs its test. Participation is covered by the [Code of Conduct](CODE_OF_CONDUCT.md), and notable changes are listed in the [changelog](CHANGELOG.md).
+
+Found a security vulnerability? Please do not open a public issue — report it privately as described in [SECURITY.md](SECURITY.md).
 
 ## Roadmap
 
@@ -327,7 +329,7 @@ Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) fi
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT © Kodex MCP contributors — see [LICENSE](LICENSE).
 
 Not affiliated with Google, Anthropic, OpenAI, DeepSeek, Anysphere, Microsoft, Vercel, GitHub or Supabase. "MCP" is an open protocol; client names and logos are used nominatively to show compatibility.
 

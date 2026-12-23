@@ -1,0 +1,3 @@
+# Maintainer listed in glama.json. CODEOWNERS requests a review;
+# requiring code-owner approval is a separate branch-protection setting.
+* @md-neyab

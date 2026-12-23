@@ -13,17 +13,33 @@
 
 `app/api/mcp/route.ts` contains no business logic: it composes `withMcpAuth(createMcpHandler(registerAllTools, …))` behind a 503 misconfiguration check. Every tool lives in `lib/tools/*`, delegates to a domain module in `lib/github`, `lib/vercel` or `lib/db`, and returns through `lib/mcp/respond.ts`. Guards live in `lib/guards/*` and are called from the domain modules, before any network work. The full design is in [`plan/`](plan/).
 
+## Opening an issue
+
+- Use the bug report or feature request template, and include your Kodex version, where it runs, and the MCP client involved.
+- Never paste tokens, secrets, or `.env` values into an issue.
+- For a security vulnerability, do **not** open a public issue. Follow [`SECURITY.md`](SECURITY.md) and report it through a private security advisory instead.
+- Participation is covered by the [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+
+## Opening a pull request
+
+1. Fork the repository and create a branch from `main` for one logical change.
+2. Make the change, add or update tests where behaviour changes, and update the docs if setup or behaviour changed.
+3. Run the checks under [Before you push](#before-you-push).
+4. Open the pull request against `main`, fill in the pull request template, and link the related issue if there is one.
+5. Address review comments with additional commits on the same branch; the pull request updates automatically.
+
 ## Local setup
 
 ```bash
 cp .env.example .env.local      # at minimum MCP_AUTH_SECRET, GITHUB_TOKEN, GITHUB_REPO
-npm install
+npm ci
 npm run dev                     # http://localhost:3000
 npm test                        # guards, migration compiler, log extraction, schema budget
 npm run typecheck
-npm run lint
 npm run mcp:inspect             # MCP Inspector → http://localhost:3000/api/mcp
 ```
+
+`npm run lint` (Biome) is available locally, but it is not a CI gate yet and currently reports pre-existing formatting diagnostics on `main`. Please do not reformat unrelated files in a pull request; keep the diff to the change you are making.
 
 In the Inspector choose transport **Streamable HTTP** and add the header `Authorization: Bearer <your MCP_AUTH_SECRET>`.
 

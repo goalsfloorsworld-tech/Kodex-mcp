@@ -2,6 +2,12 @@
 
 All notable changes to Kodex MCP are listed here. Versions follow semantic versioning.
 
+## [Unreleased]
+
+### Changed
+- Repository hygiene: all `.env.*` files are now git-ignored except the placeholder templates (`.env.example`, `.env.sample`, `.env.template`).
+- Contribution docs now explain how to open issues and pull requests and how to report security vulnerabilities privately; added an issue-template security contact link and a `CODEOWNERS` file.
+
 ## [1.1.0] - 2026-12-16
 
 ### Added
